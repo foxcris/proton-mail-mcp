@@ -1,0 +1,35 @@
+[project]
+name = "proton-mail-mcp"
+version = "0.1.0"
+description = "MCP server for Proton Mail with bearer auth and read-only mode"
+requires-python = ">=3.12"
+dependencies = [
+    'fastmcp>=4.2.11,<5',
+    'starlette>=0.40',
+    'uvicorn>=0.30',
+    'httpx>=0.27',
+    'bcrypt>=4.1',
+    'cryptography>=43',
+    'curl-cffi>=0.17',
+    'PGPym>=0.6.2,<0.7',
+]
+
+[project.optional-dependencies]
+dev = [
+    'pytest>=8.0',
+    'pytest-asyncio>=0.23',
+]
+
+[project.scripts]
+proton-mail-mcp = 'proton_mail_mcp.server:main'
+
+[tool.pytest.ini_options]
+asyncio_mode = 'auto'
+testpaths = ['tests']
+
+[build-system]
+requires = ['setuptools>=68']
+build-backend = 'setuptools.build_meta'
+
+[tool.setuptools.packages.find]
+include = ['proton_mail_mcp*']
