@@ -145,12 +145,33 @@ class ProtonClient:
             raise ProtonApiException('core/v4/addresses no unlockable address keys')
         return unlocked
 
-    def list_messages(self, folder_id: str | None = None, query: str | None = None, page: int = 0, limit: int = 50) -> list[dict]:
+    def list_messages(
+        self,
+        folder_id: str | None = None,
+        query: str | None = None,
+        page: int = 0,
+        limit: int = 50,
+        from_addr: str | None = None,  # CHANGED: extended search filters
+        to_addr: str | None = None,
+        subject: str | None = None,
+        begin: int | None = None,
+        end: int | None = None,
+    ) -> list[dict]:
         params = {'Page': page, 'PageSize': limit, 'Sort': 'Time', 'Desc': 1}
         if folder_id is not None:
             params['LabelID'] = folder_id
         if query:
             params['Keyword'] = query
+        if from_addr:
+            params['From'] = from_addr
+        if to_addr:
+            params['To'] = to_addr
+        if subject:
+            params['Subject'] = subject
+        if begin is not None:
+            params['Begin'] = begin
+        if end is not None:
+            params['End'] = end
         data = self._request('get', 'mail/v4/messages', params=params)
         return data.get('Messages', [])
 
@@ -179,17 +200,36 @@ class ProtonClient:
     def move_messages(self, message_ids: list[str], folder_id: str) -> None:
         self.label_messages(message_ids, folder_id)
 
+    def delete_messages(self, message_ids: list[str]) -> None:
+        # CHANGED: permanent delete (batch endpoint, not DELETE /messages/{id})
+        self._request('put', 'mail/v4/messages/delete', json={'IDs': message_ids})
+
     def get_labels(self, label_type: int) -> list[dict]:
         data = self._request('get', 'core/v4/labels', ACCOUNT_BASE, ACCOUNT_APP_VERSION, params={'Type': label_type})
         return data.get('Labels', [])
 
-    def create_label(self, name: str, color: str, label_type: int = 1) -> dict:
+    def create_label(self, name: str, color: str, label_type: int = 1, parent_id: str | None = None) -> dict:
+        # CHANGED: parent_id for nested folders
+        body: dict = {'Name': name, 'Color': color, 'Type': label_type}
+        if parent_id:
+            body['ParentID'] = parent_id
         data = self._request(
             'post',
             'core/v4/labels',
             ACCOUNT_BASE,
             ACCOUNT_APP_VERSION,
-            json={'Name': name, 'Color': color, 'Type': label_type},
+            json=body,
+        )
+        return data.get('Label', data)
+
+    def update_label(self, label_id: str, name: str, color: str) -> dict:
+        # CHANGED: rename folders/labels
+        data = self._request(
+            'put',
+            f'core/v4/labels/{label_id}',
+            ACCOUNT_BASE,
+            ACCOUNT_APP_VERSION,
+            json={'Name': name, 'Color': color},
         )
         return data.get('Label', data)
 
@@ -224,9 +264,22 @@ class ProtonClient:
             params={'Email': email, 'InternalOnly': 1},
         )
 
-    def create_draft(self, message: dict) -> dict:
+    def create_draft(self, message: dict, parent_id: str | None = None, action: int | None = None) -> dict:
+        # CHANGED: parent_id + action (0=reply, 1=reply-all, 2=forward) for reply/forward
+        payload: dict = {'Message': message, 'AttachmentKeyPackets': {}}
+        if parent_id:
+            payload['ParentID'] = parent_id
+        if action is not None:
+            payload['Action'] = action
         data = self._request(
-            'post', 'mail/v4/messages', json={'Message': message, 'AttachmentKeyPackets': {}}
+            'post', 'mail/v4/messages', json=payload
+        )
+        return data.get('Message', data)
+
+    def update_draft(self, message_id: str, message: dict) -> dict:
+        # CHANGED: edit an existing draft
+        data = self._request(
+            'put', f'mail/v4/messages/{message_id}', json={'Message': message, 'AttachmentKeyPackets': {}}
         )
         return data.get('Message', data)
 

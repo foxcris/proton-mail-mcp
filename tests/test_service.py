@@ -40,13 +40,17 @@ class FakeClient:
         self._record('get_labels', label_type)
         return self._labels.get(label_type, [])
 
-    def list_messages(self, folder_id=None, query=None, page=0, limit=50):
-        self._record('list_messages', folder_id, query, page, limit)
+    def list_messages(self, folder_id=None, query=None, page=0, limit=50, from_addr=None, to_addr=None, subject=None, begin=None, end=None):
+        self._record('list_messages', folder_id, query, page, limit, from_addr=from_addr, to_addr=to_addr, subject=subject, begin=begin, end=end)
         return self.messages
 
     def get_message(self, message_id):
         self._record('get_message', message_id)
         return self.messages[0]
+
+    def update_draft(self, message_id, message):
+        self._record('update_draft', message_id, message)
+        return {'ID': message_id, 'Metadata': {'ID': message_id}}
 
     def mark_messages(self, message_ids, read=True):
         self._record('mark_messages', message_ids, read)
@@ -60,9 +64,16 @@ class FakeClient:
     def move_messages(self, message_ids, folder_id):
         self._record('move_messages', message_ids, folder_id)
 
-    def create_label(self, name, color, label_type=1):
-        self._record('create_label', name, color, label_type)
-        return {'ID': 'label-new', 'Name': name, 'Type': label_type}
+    def delete_messages(self, message_ids):
+        self._record('delete_messages', message_ids)
+
+    def create_label(self, name, color, label_type=1, parent_id=None):
+        self._record('create_label', name, color, label_type, parent_id)
+        return {'ID': 'label-new', 'Name': name, 'Type': label_type, 'ParentID': parent_id or ''}
+
+    def update_label(self, label_id, name, color):
+        self._record('update_label', label_id, name, color)
+        return {'ID': label_id, 'Name': name, 'Color': color}
 
     def delete_label(self, label_id):
         self._record('delete_label', label_id)
@@ -82,8 +93,8 @@ class FakeClient:
         self._record('get_public_keys', email)
         return {'Address': {'Keys': [{'PublicKey': test_public_key()}]}}
 
-    def create_draft(self, message):
-        self._record('create_draft', message)
+    def create_draft(self, message, parent_id=None, action=None):
+        self._record('create_draft', message, parent_id=parent_id, action=action)
         return {'ID': 'draft-1', 'Metadata': {'ID': 'draft-1'}}
 
     def send_draft(self, message_id, packages):
@@ -227,6 +238,118 @@ def test_create_draft_rejects_wrong_from(service):
 def test_create_draft_rejects_missing_recipients(service):
     with pytest.raises(ValueError, match='recipient'):
         service.create_draft(from_address=TEST_EMAIL, to=[], subject='x', body='y')
+
+
+# --- Phase A: delete, star, extended search, folders ---
+
+def test_star_uses_starred_system_label(service):
+    starred_id = service.star_messages(['m1'], star=True)
+    assert starred_id == '10'
+    calls = {name: args for name, args, _ in service.client.calls}
+    assert calls['label_messages'] == (['m1'], '10')
+
+
+def test_unstar_unlabels(service):
+    service.star_messages(['m1'], star=False)
+    calls = {name: args for name, args, _ in service.client.calls}
+    assert 'unlabel_messages' in calls
+
+
+def test_extended_search_passes_filters(service):
+    service.search_messages(
+        'needle', folder_id='0', limit=7,
+        from_addr='a@example.com', to_addr='b@example.com',
+        subject='Report', begin=1700000000, end=1700009999,
+    )
+    call = next(call for call in service.client.calls if call[0] == 'list_messages')
+    assert call[2] == {
+        'from_addr': 'a@example.com', 'to_addr': 'b@example.com',
+        'subject': 'Report', 'begin': 1700000000, 'end': 1700009999,
+    }
+
+
+def test_create_folder_uses_type3_and_default_color(service):
+    result = service.create_folder('Neuer Ordner')
+    call = next(call for call in service.client.calls if call[0] == 'create_label')
+    assert call[1][2] == 3  # label_type folder
+    assert call[1][1]  # color resolved from existing labels
+    assert result['Name'] == 'Neuer Ordner'
+
+
+def test_create_folder_nested_under_parent(service):
+    service.create_folder('Kind', parent_id='folder-parent')
+    call = next(call for call in service.client.calls if call[0] == 'create_label')
+    assert call[1][3] == 'folder-parent'
+
+
+def test_rename_and_delete_folder(service):
+    service.rename_folder('folder-parent', 'Umbenannt')
+    service.delete_folder('folder-child')
+    calls = [call[0] for call in service.client.calls]
+    assert 'update_label' in calls and 'delete_label' in calls
+
+
+def test_default_color_requires_existing_labels(service):
+    service.client._labels = {}
+    with pytest.raises(ValueError, match='color'):
+        service.create_folder('X')
+
+
+# --- Phase B: reply, forward, update draft, send draft ---
+
+def test_reply_builds_draft_linked_to_original(service):
+    result = service.reply_message('msg-1', TEST_EMAIL, 'Here is my reply.')
+    assert result['draft'] is True
+    assert result['subject'].startswith('Re: ')
+    assert result['in_reply_to'] == 'msg-1'
+    create = next(call for call in service.client.calls if call[0] == 'create_draft')
+    args, kwargs = create[1], create[2]
+    assert kwargs.get('parent_id') == 'msg-1'
+    assert kwargs.get('action') == 0
+    assert args[0]['ToList'] == [{'Address': TEST_EMAIL, 'Name': ''}]
+    assert 'send_draft' not in [call[0] for call in service.client.calls]
+
+
+def test_reply_all_includes_cc(service):
+    original = full_message('msg-1')
+    original['CCList'] = [{'Address': 'cc@example.com', 'Name': ''}]
+    service.client.messages = [original]
+    service.reply_message('msg-1', TEST_EMAIL, 'Reply to all.', reply_all=True)
+    create = next(call for call in service.client.calls if call[0] == 'create_draft')
+    assert create[2]['action'] == 1
+    assert create[1][0]['CCList'] == [{'Address': 'cc@example.com', 'Name': ''}]
+
+
+def test_forward_builds_fwd_draft(service):
+    result = service.forward_message('msg-1', TEST_EMAIL, ['other@example.com'], body='See this.')
+    assert result['subject'].startswith('Fwd: ')
+    create = next(call for call in service.client.calls if call[0] == 'create_draft')
+    assert create[2]['action'] == 2
+    assert create[1][0]['ToList'] == [{'Address': 'other@example.com', 'Name': ''}]
+
+
+def test_update_draft_edits_without_sending(service):
+    result = service.update_draft('draft-1', TEST_EMAIL, [TEST_EMAIL], 'Updated subject', 'Updated body')
+    assert result['id'] == 'draft-1'
+    calls = [call[0] for call in service.client.calls]
+    assert 'update_draft' in calls and 'send_draft' not in calls
+
+
+def test_send_draft_decrypts_and_sends(service):
+    result = service.send_draft('msg-1')  # fixture message is a valid encrypted draft body
+    assert result['sent'] is True
+    calls = {name: args for name, args, _ in service.client.calls}
+    message_id, packages = calls['send_draft']
+    assert message_id == 'msg-1'
+    assert packages[0]['Type'] == 1
+
+
+def test_send_draft_rejects_empty_recipients(service):
+    empty = full_message('msg-empty')
+    empty['ToList'] = []
+    service.client.messages = [empty]
+    with pytest.raises(ValueError, match='recipients'):
+        service.send_draft('msg-empty')
 
 
 async def test_tool_create_draft_registered_and_write_gated(service):

@@ -66,7 +66,8 @@ def system_folders() -> list[dict]:
         {'ID': '3', 'Name': 'Trash', 'Type': 4, 'ParentID': '', 'Path': '', 'Order': 2},
         {'ID': '4', 'Name': 'Spam', 'Type': 4, 'ParentID': '', 'Path': '', 'Order': 3},
         {'ID': '6', 'Name': 'Archive', 'Type': 4, 'ParentID': '', 'Path': '', 'Order': 4},
-        {'ID': '10', 'Name': 'Sent', 'Type': 4, 'ParentID': '', 'Path': '', 'Order': 5},
+        {'ID': '10', 'Name': 'Starred', 'Type': 4, 'ParentID': '', 'Path': '', 'Order': 5},
+        {'ID': '11', 'Name': 'Sent', 'Type': 4, 'ParentID': '', 'Path': '', 'Order': 6},
     ]
 
 

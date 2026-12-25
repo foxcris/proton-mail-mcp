@@ -28,6 +28,15 @@ WRITE_TOOL_NAMES = {
     'mail_delete_filter',
     'mail_archive',
     'mail_spam',
+    'mail_delete',
+    'mail_star',
+    'mail_create_folder',
+    'mail_rename_folder',
+    'mail_delete_folder',
+    'mail_reply',
+    'mail_forward',
+    'mail_update_draft',
+    'mail_send_draft',
 }
 
 
@@ -98,17 +107,85 @@ class MailService:
                     view['decryption_error'] = str(error)
         return view
 
-    def list_messages(self, folder_id: str | None = '0', query: str | None = None, page: int = 0, limit: int = 50) -> list[dict]:
+    def list_messages(
+        self,
+        folder_id: str | None = '0',
+        query: str | None = None,
+        page: int = 0,
+        limit: int = 50,
+        from_addr: str | None = None,  # CHANGED: pass-through of extended search filters
+        to_addr: str | None = None,
+        subject: str | None = None,
+        begin: int | None = None,
+        end: int | None = None,
+    ) -> list[dict]:
         return [
             self._message_view(message)
-            for message in self.client.list_messages(folder_id, query, page, limit)
+            for message in self.client.list_messages(
+                folder_id, query, page, limit,
+                from_addr=from_addr, to_addr=to_addr, subject=subject, begin=begin, end=end,
+            )
         ]
 
     def get_message(self, message_id: str) -> dict:
         return self._message_view(self.client.get_message(message_id), include_body=True)
 
-    def search_messages(self, query: str, folder_id: str | None = None, limit: int = 50) -> list[dict]:
-        return self.list_messages(folder_id, query, 0, limit)
+    def search_messages(
+        self,
+        query: str,
+        folder_id: str | None = None,
+        limit: int = 50,
+        from_addr: str | None = None,  # CHANGED: extended search filters
+        to_addr: str | None = None,
+        subject: str | None = None,
+        begin: int | None = None,
+        end: int | None = None,
+    ) -> list[dict]:
+        return self.list_messages(
+            folder_id, query, 0, limit,
+            from_addr=from_addr, to_addr=to_addr, subject=subject, begin=begin, end=end,
+        )
+
+    def star_messages(self, message_ids: list[str], star: bool = True) -> str:
+        # CHANGED: star/unstar via the Starred system label
+        starred_id = self._starred_label_id()
+        if star:
+            self.client.label_messages(message_ids, starred_id)
+        else:
+            self.client.unlabel_messages(message_ids, starred_id)
+        return starred_id
+        if star:
+            self.client.label_messages(message_ids, starred_id)
+        else:
+            self.client.unlabel_messages(message_ids, starred_id)
+        return starred_id
+
+    def _starred_label_id(self) -> str:
+        for label in self.labels(4):
+            if label.get('Name') == 'Starred':
+                return label.get('ID', '10')
+        return '10'  # UNSURE: fallback to the commonly documented Starred ID
+
+    def _default_color(self) -> str:
+        # CHANGED: Proton rejects free-form colors; reuse an existing one
+        for label_type in (1, 3, 4):
+            for label in self.labels(label_type):
+                if label.get('Color'):
+                    return label['Color']
+        raise ValueError('no existing label color found; pass an explicit Proton palette color')
+
+    def create_folder(self, name: str, color: str | None = None, parent_id: str | None = None) -> dict:
+        # CHANGED: folder management (Type 3)
+        self.require_write()
+        return self.client.create_label(name, color or self._default_color(), 3, parent_id)
+
+    def rename_folder(self, folder_id: str, name: str, color: str | None = None) -> dict:
+        self.require_write()
+        return self.client.update_label(folder_id, name, color or self._default_color())
+
+    def delete_folder(self, folder_id: str) -> None:
+        self.require_write()
+        self.client.delete_label(folder_id)
 
     def list_folders(self) -> list[dict]:
         items = [
@@ -143,6 +220,57 @@ class MailService:
             raise ValueError('configured Proton address was not found')
         return sender
 
+    def _draft_message(
+        self,
+        sender,
+        to: list[str],
+        cc: list[str],
+        bcc: list[str],
+        subject: str,
+        body: str,
+        body_format: str,
+    ) -> dict:
+        # CHANGED: extracted so create_draft, update_draft and reply share one builder
+        mime_type = 'text/html' if body_format == 'html' else 'text/plain'
+        return {
+            'Subject': subject,
+            'Unread': False,
+            'Sender': {'Address': sender.email, 'Name': ''},
+            'ToList': [{'Address': email, 'Name': ''} for email in to],
+            'CCList': [{'Address': email, 'Name': ''} for email in cc],
+            'BCCList': [{'Address': email, 'Name': ''} for email in bcc],
+            'ExternalID': None,
+            'DraftFlags': 262144,
+            'Body': self.crypto.encrypt_draft(body, sender),
+            'MIMEType': mime_type,
+        }
+
+    def _draft_id(self, draft: dict) -> str:
+        metadata = draft.get('Metadata', {})
+        message_id = metadata.get('ID') or draft.get('ID') or draft.get('MessageID')
+        if not message_id:
+            raise ProtonApiException('create draft missing message ID')
+        return message_id
+
+    def _recipient_preferences(self, recipient_emails: list[str], allow_cleartext: bool = False) -> list[RecipientPreference]:
+        # CHANGED: extracted from send_email, shared with send_draft
+        recipients: list[RecipientPreference] = []
+        for email in recipient_emails:
+            try:
+                key_data = self.client.get_public_keys(email)
+                keys = key_data.get('Address', {}).get('Keys', [])
+                if not keys:
+                    keys = key_data.get('Unverified', {}).get('Keys', [])
+                public_keys = [key['PublicKey'] for key in keys if key.get('PublicKey')]
+            except ProtonApiException:
+                if not allow_cleartext:
+                    raise
+                public_keys = []
+            if not public_keys and not allow_cleartext:
+                raise ValueError(f'no public key available for recipient {email}; set allow_cleartext=True explicitly')
+            recipients.append(RecipientPreference(email, public_keys, allow_cleartext))
+        return recipients
+
     def create_draft(
         self,
         from_address: str,
@@ -160,6 +288,117 @@ class MailService:
         sender = self._resolve_sender()
         if from_address != sender.email:
             raise ValueError('from_address must match an unlocked Proton address')
+
+        cc = cc or []
+        bcc = bcc or []
+        if not list(dict.fromkeys([*to, *cc, *bcc])):
+            raise ValueError('at least one recipient is required')
+
+        message = self._draft_message(sender, to, cc, bcc, subject, body, body_format)  # CHANGED: shared builder
+        draft = self.client.create_draft(message)
+        return {'id': self._draft_id(draft), 'draft': True, 'to': to, 'subject': subject}
+
+    def update_draft(
+        self,
+        draft_id: str,
+        from_address: str,
+        to: list[str],
+        subject: str,
+        body: str,
+        cc: list[str] | None = None,
+        bcc: list[str] | None = None,
+        body_format: str = 'text',
+    ) -> dict:
+        # CHANGED: edit an existing draft
+        self.require_write()
+        if body_format not in {'text', 'html'}:
+            raise ValueError('body_format must be text or html')
+        sender = self._resolve_sender()
+        if from_address != sender.email:
+            raise ValueError('from_address must match an unlocked Proton address')
+
+        cc = cc or []
+        bcc = bcc or []
+        if not list(dict.fromkeys([*to, *cc, *bcc])):
+            raise ValueError('at least one recipient is required')
+
+        message = self._draft_message(sender, to, cc, bcc, subject, body, body_format)
+        draft = self.client.update_draft(draft_id, message)
+        return {'id': self._draft_id(draft) or draft_id, 'draft': True, 'to': to, 'subject': subject}
+
+    def send_draft(self, draft_id: str) -> dict:
+        # CHANGED: send an existing draft by decrypting its body and building packages
+        self.require_write()
+        raw = self.client.get_message(draft_id)
+        sender = self._resolve_sender()
+        body_mime = raw.get('MIMEType', 'text/plain')
+        body, mime_type = self.crypto.decrypt_body(raw.get('Body', ''), body_mime)
+        to = [entry.get('Address', '') for entry in raw.get('ToList', []) if entry.get('Address')]
+        cc = [entry.get('Address', '') for entry in raw.get('CCList', []) if entry.get('Address')]
+        bcc = [entry.get('Address', '') for entry in raw.get('BCCList', []) if entry.get('Address')]
+        recipient_emails = list(dict.fromkeys([*to, *cc, *bcc]))
+        if not recipient_emails:
+            raise ValueError('draft has no recipients')
+        recipients = self._recipient_preferences(recipient_emails)
+        package = self.crypto.build_package(body, mime_type, sender, recipients)
+        self.client.send_draft(draft_id, [package])
+        return {'id': draft_id, 'sent': True, 'to': to}
+
+    def reply_message(
+        self,
+        message_id: str,
+        from_address: str,
+        body: str,
+        reply_all: bool = False,
+        body_format: str = 'text',
+        subject: str | None = None,
+    ) -> dict:
+        # CHANGED: reply/reply-all as a draft linked to the original message
+        self.require_write()
+        if body_format not in {'text', 'html'}:
+            raise ValueError('body_format must be text or html')
+        sender = self._resolve_sender()
+        if from_address != sender.email:
+            raise ValueError('from_address must match an unlocked Proton address')
+        original = self.client.get_message(message_id)
+        original_subject = original.get('Subject', '')
+        reply_subject = subject or (original_subject if original_subject.lower().startswith('re:') else f'Re: {original_subject}')
+        to = [entry.get('Address', '') for entry in [original.get('Sender') or {}] if entry.get('Address')]
+        cc = (
+            [entry.get('Address', '') for entry in original.get('CCList', []) if entry.get('Address')]
+            if reply_all else []
+        )
+        if not to:
+            raise ValueError('original message has no reply address')
+        message = self._draft_message(sender, to, cc, [], reply_subject, body, body_format)
+        action = 1 if reply_all else 0
+        draft = self.client.create_draft(message, parent_id=message_id, action=action)
+        return {'id': self._draft_id(draft), 'draft': True, 'to': to, 'subject': reply_subject, 'in_reply_to': message_id}
+
+    def forward_message(
+        self,
+        message_id: str,
+        from_address: str,
+        to: list[str],
+        body: str = '',
+        body_format: str = 'text',
+        subject: str | None = None,
+    ) -> dict:
+        # CHANGED: forward as a draft linked to the original message (attachments not included)
+        self.require_write()
+        if body_format not in {'text', 'html'}:
+            raise ValueError('body_format must be text or html')
+        sender = self._resolve_sender()
+        if from_address != sender.email:
+            raise ValueError('from_address must match an unlocked Proton address')
+        original = self.client.get_message(message_id)
+        original_subject = original.get('Subject', '')
+        fwd_subject = subject or (original_subject if original_subject.lower().startswith('fwd:') else f'Fwd: {original_subject}')
+        if not to:
+            raise ValueError('at least one recipient is required')
+        message = self._draft_message(sender, to, [], [], fwd_subject, body, body_format)
+        draft = self.client.create_draft(message, parent_id=message_id, action=2)
+        return {'id': self._draft_id(draft), 'draft': True, 'to': to, 'subject': fwd_subject, 'forwarded_from': message_id}
 
         cc = cc or []
         bcc = bcc or []
@@ -209,42 +448,12 @@ class MailService:
         recipient_emails = list(dict.fromkeys([*to, *cc, *bcc]))
         if not recipient_emails:
             raise ValueError('at least one recipient is required')
-        recipients: list[RecipientPreference] = []
-        for email in recipient_emails:
-            try:
-                key_data = self.client.get_public_keys(email)
-                keys = key_data.get('Address', {}).get('Keys', [])
-                if not keys:
-                    keys = key_data.get('Unverified', {}).get('Keys', [])
-                public_keys = [key['PublicKey'] for key in keys if key.get('PublicKey')]
-            except ProtonApiException:
-                if not allow_cleartext:
-                    raise
-                public_keys = []
-            if not public_keys and not allow_cleartext:
-                raise ValueError(f'no public key available for recipient {email}; set allow_cleartext=True explicitly')
-            recipients.append(RecipientPreference(email, public_keys, allow_cleartext))
+        recipients = self._recipient_preferences(recipient_emails, allow_cleartext)  # CHANGED: shared helper
 
-        mime_type = 'text/html' if body_format == 'html' else 'text/plain'
-        draft_body = self.crypto.encrypt_draft(body, sender)
-        message = {
-            'Subject': subject,
-            'Unread': False,
-            'Sender': {'Address': sender.email, 'Name': ''},
-            'ToList': [{'Address': email, 'Name': ''} for email in to],
-            'CCList': [{'Address': email, 'Name': ''} for email in cc],
-            'BCCList': [{'Address': email, 'Name': ''} for email in bcc],
-            'ExternalID': None,
-            'DraftFlags': 262144,
-            'Body': draft_body,
-            'MIMEType': mime_type,
-        }
+        message = self._draft_message(sender, to, cc, bcc, subject, body, body_format)  # CHANGED: shared builder
         draft = self.client.create_draft(message)
-        metadata = draft.get('Metadata', {})
-        message_id = metadata.get('ID') or draft.get('ID') or draft.get('MessageID')
-        if not message_id:
-            raise ProtonApiException('create draft missing message ID')
-        package = self.crypto.build_package(body, mime_type, sender, recipients)
+        message_id = self._draft_id(draft)  # CHANGED: shared helper
+        package = self.crypto.build_package(body, 'text/html' if body_format == 'html' else 'text/plain', sender, recipients)
         self.client.send_draft(message_id, [package])
         return {'id': message_id, 'sent': True}
 
@@ -263,9 +472,18 @@ def register_tools(mcp, service: MailService, read_only: bool = False) -> None:
         return service.get_message(message_id)
 
     @mcp.tool
-    async def mail_search(query: str, folder_id: str | None = None, limit: int = 50) -> list[dict]:
-        """Search messages by keyword."""
-        return service.search_messages(query, folder_id, limit)
+    async def mail_search(
+        query: str,
+        folder_id: str | None = None,
+        limit: int = 50,
+        from_addr: str | None = None,
+        to_addr: str | None = None,
+        subject: str | None = None,
+        begin: int | None = None,
+        end: int | None = None,
+    ) -> list[dict]:
+        """Search messages by keyword with optional sender/subject/date filters (unix timestamps)."""
+        return service.search_messages(query, folder_id, limit, from_addr, to_addr, subject, begin, end)
 
     @mcp.tool
     async def mail_list_folders() -> list[dict]:
@@ -378,3 +596,76 @@ def register_tools(mcp, service: MailService, read_only: bool = False) -> None:
         service.require_write()
         service.client.move_messages(message_ids, '4')
         return {'updated': message_ids, 'folder_id': '4'}
+
+    @mcp.tool
+    async def mail_delete(message_ids: list[str]) -> dict:
+        """Permanently delete messages (not recoverable)."""
+        service.require_write()
+        service.client.delete_messages(message_ids)
+        return {'deleted': message_ids}
+
+    @mcp.tool
+    async def mail_star(message_ids: list[str], star: bool = True) -> dict:
+        """Star or unstar messages."""
+        starred_id = service.star_messages(message_ids, star)
+        return {'updated': message_ids, 'starred': star, 'label_id': starred_id}
+
+    @mcp.tool
+    async def mail_create_folder(name: str, color: str | None = None, parent_id: str | None = None) -> dict:
+        """Create a mail folder, optionally nested under parent_id."""
+        return service.create_folder(name, color, parent_id)
+
+    @mcp.tool
+    async def mail_rename_folder(folder_id: str, name: str, color: str | None = None) -> dict:
+        """Rename a mail folder."""
+        return service.rename_folder(folder_id, name, color)
+
+    @mcp.tool
+    async def mail_delete_folder(folder_id: str) -> dict:
+        """Delete a mail folder (messages inside are moved to trash by Proton)."""
+        service.require_write()
+        service.client.delete_label(folder_id)
+        return {'deleted': folder_id}
+
+    @mcp.tool
+    async def mail_reply(
+        message_id: str,
+        from_address: str,
+        body: str,
+        reply_all: bool = False,
+        body_format: str = 'text',
+        subject: str | None = None,
+    ) -> dict:
+        """Reply to a message as a draft (reply_all includes CC recipients). Send it with mail_send_draft."""
+        return service.reply_message(message_id, from_address, body, reply_all, body_format, subject)
+
+    @mcp.tool
+    async def mail_forward(
+        message_id: str,
+        from_address: str,
+        to: list[str],
+        body: str = '',
+        body_format: str = 'text',
+        subject: str | None = None,
+    ) -> dict:
+        """Forward a message as a draft (attachments are not included). Send it with mail_send_draft."""
+        return service.forward_message(message_id, from_address, to, body, body_format, subject)
+
+    @mcp.tool
+    async def mail_update_draft(
+        draft_id: str,
+        from_address: str,
+        to: list[str],
+        subject: str,
+        body: str,
+        cc: list[str] | None = None,
+        bcc: list[str] | None = None,
+        body_format: str = 'text',
+    ) -> dict:
+        """Edit an existing draft."""
+        return service.update_draft(draft_id, from_address, to, subject, body, cc, bcc, body_format)
+
+    @mcp.tool
+    async def mail_send_draft(draft_id: str) -> dict:
+        """Send an existing draft."""
+        return service.send_draft(draft_id)
