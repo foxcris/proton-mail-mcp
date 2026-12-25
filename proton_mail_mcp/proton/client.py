@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import secrets
 
+from curl_cffi import CurlMime
 from curl_cffi import requests as creq
 
 from .keychain import derive_mailbox_password, unlock_address_passphrase
@@ -265,26 +266,51 @@ class ProtonClient:
         )
 
     def upload_attachment(
-        self, filename: str, mime_type: str, key_packets_b64: str, data_packets_b64: str
+        self, filename: str, mime_type: str, key_packets_b64: str, data_packets: bytes, message_id: str | None = None
     ) -> dict:
-        # CHANGED: upload an encrypted attachment before draft creation
-        data = self._request(
-            'post',
-            'mail/v4/attachments',
-            json={
-                'Filename': filename,
-                'MIMEType': mime_type,
-                'Size': len(base64.b64decode(data_packets_b64)),
-                'KeyPackets': key_packets_b64,
-                'DataPackets': data_packets_b64,
-            },
+        # CHANGED: upload is multipart/form-data with binary packets, not JSON
+        # (reference: hydroxide CreateAttachment)
+        headers = self._headers(MAIL_APP_VERSION)
+        headers.pop('Content-Type', None)  # multipart boundary must set it
+        multipart = CurlMime()
+        multipart.addpart(name='Filename', data=filename)
+        multipart.addpart(name='MIMEType', data=mime_type)
+        if message_id:
+            multipart.addpart(name='MessageID', data=message_id)
+        multipart.addpart(
+            name='KeyPackets', filename='KeyPackets.pgp',
+            content_type='application/octet-stream',
+            data=base64.b64decode(key_packets_b64),
         )
-        return data.get('Attachment', data)
+        multipart.addpart(
+            name='DataPacket', filename='DataPacket.pgp',
+            content_type='application/octet-stream',
+            data=data_packets,
+        )
+        response = self._session.post(
+            f'{MAIL_BASE}/mail/v4/attachments', headers=headers, multipart=multipart
+        )
+        if response.status_code < 200 or response.status_code >= 300:
+            api_code = -1
+            try:
+                error_data = response.json()
+                if isinstance(error_data, dict):
+                    api_code = error_data.get('Code', -1)
+            except Exception:
+                pass
+            raise ProtonApiException('POST mail/v4/attachments', response.status_code, api_code)
+        try:
+            payload = response.json()
+        except Exception:
+            raise ProtonApiException('POST mail/v4/attachments', response.status_code)
+        if isinstance(payload, dict) and payload.get('Code', 1000) != 1000:
+            raise ProtonApiException('POST mail/v4/attachments', response.status_code, payload.get('Code', -1))
+        return (payload.get('Attachment') or {}) if isinstance(payload, dict) else {}
 
     def get_attachment_blob(self, attachment_id: str) -> bytes:
-        # CHANGED: raw encrypted data packets of one attachment
+        # CHANGED: blob endpoint is GET mail/v4/attachments/{id} (no /blob suffix)
         response = self._session.get(
-            f'{MAIL_BASE}/mail/v4/attachments/{attachment_id}/blob',
+            f'{MAIL_BASE}/mail/v4/attachments/{attachment_id}',
             headers=self._headers(MAIL_APP_VERSION),
         )
         if response.status_code < 200 or response.status_code >= 300:

@@ -147,8 +147,8 @@ class MailCrypto:
             raise CryptoError('draft encryption failed') from error
         return str(encrypted)
 
-    def encrypt_attachment(self, data: bytes, sender: UnlockedAddress) -> tuple[str, str, bytes]:
-        """Encrypt one attachment: returns (key_packets_b64, data_packets_b64, session_key)."""
+    def encrypt_attachment(self, data: bytes, sender: UnlockedAddress) -> tuple[str, bytes, bytes]:
+        """Encrypt one attachment: returns (key_packets_b64, data_packet_bytes, session_key)."""
         if not data:
             raise CryptoError('empty attachment data')
         session_key = SymmetricKeyAlgorithm.AES256.gen_key()
@@ -166,7 +166,7 @@ class MailCrypto:
             raise CryptoError('attachment encryption failed') from error
         return (
             base64.b64encode(key_packet).decode('ascii'),
-            base64.b64encode(data_packet).decode('ascii'),
+            data_packet,
             session_key,
         )
 

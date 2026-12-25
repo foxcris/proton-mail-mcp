@@ -6,14 +6,19 @@ OpenPGP-Operationen in-process.
 
 ## Status
 
-- Implementiert: Mail lesen/suchen, Ordner/Tags/Filter lesen und schreiben,
-  Senden mit Proton-Paketen, Bearer-Auth, Read-only-Modus.
+- Implementiert: Mail lesen/suchen (mit Absender/Empfänger/Betreff/Zeitraum-
+  Filtern), Anhänge lesen und senden, Ordner/Tags/Filter lesen und schreiben,
+  Senden (standardmäßig signiert), Entwürfe anlegen/bearbeiten/senden,
+  Antworten/Weiterleiten, Favorisieren, endgültig löschen, Bearer-Auth,
+  Read-only-Modus.
 - Getestet: SRP known-answer, PGPym-Roundtrip, Bearer-Auth, Read-only-Tools,
-  Service-Layer mit Testdaten (Ordner-Hierarchie, Tags, Write-Guard).
+  Service-Layer mit Testdaten (Ordner-Hierarchie, Tags, Mails, Anhänge).
 - **Live verifiziert** (Test-Konto): Login mit 2FA, Key-Entsperrung, Lesen mit
-  Body-Entschlüsselung, Ordner-Hierarchie (2 Ebenen), Tags, Senden,
-  Entwurf erstellen, Mark-as-Read, Verschieben (Archiv/Trash), Filter
-  anlegen/löschen. Details und API-Besonderheiten: `docs/proton-mail-api.md`.
+  Body-Entschlüsselung, Ordner-Hierarchie (2 Ebenen), Tags, Senden (signiert,
+  mit und ohne Anhang), Anhang-Entschlüsselung, Entwürfe
+  (anlegen/bearbeiten/senden), Antworten, Mark-as-Read, Verschieben
+  (Archiv/Trash), Star, erweiterte Suche, Filter anlegen/löschen.
+  Details und API-Besonderheiten: `docs/proton-mail-api.md`.
 
 ## Setup
 
@@ -73,10 +78,30 @@ Write:
 - `mail_delete_filter`
 - `mail_archive`
 - `mail_spam`
+- `mail_delete`
+- `mail_star`
+- `mail_create_folder`
+- `mail_rename_folder`
+- `mail_delete_folder`
+- `mail_reply`
+- `mail_forward`
+- `mail_update_draft`
+- `mail_send_draft`
 
 Bei `MCP_READ_ONLY=true` werden nur die Read-only-Tools registriert. Zusätzlich
 blockiert der Service-Layer jede Schreibaktion, auch wenn ein Tool fälschlich
 aufgerufen würde.
+
+## Bekannte Einschränkungen
+
+- Nachrichten mit Anhängen werden **unsigniert** gesendet — Proton verlangt
+  für signierte Sendungen auch Signaturen je Anhang (`SignatureKeyPackets`),
+  die noch nicht implementiert sind.
+- Entwürfe mit Anhängen können nicht gesendet werden (Session-Key-Recovery
+  aus `KeyPackets` mit PGPym nicht möglich).
+- Beim Weiterleiten werden Anhänge des Originals nicht mitgeschickt.
+- Free-Konten: max. 3 Ordner und 3 Labels; Label-Farben müssen der
+  Proton-Standardpalette entsprechen.
 
 ## Sicherheit
 

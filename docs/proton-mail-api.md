@@ -73,8 +73,9 @@ verwendet `ID`, `Name`, `Status`, `Version`, `Simple`, `Tree` und `Sieve`.
 ## Verifizierte Besonderheiten (live getestet)
 
 - Login (SRP + 2FA/TOTP), Key-Entsperrung, Lesen, Body-Entschlüsselung,
-  Ordner-/Label-Abfrage, Versand, Mark-as-Read, Tagging, Verschieben und
-  Filter-CRUD wurden gegen die echten Server verifiziert (Test-Konto).
+  Ordner-/Label-Abfrage, Versand (mit/ohne Anhang), Mark-as-Read, Tagging,
+  Verschieben, Star, erweiterte Suche, Reply/Forward-Drafts, Filter-CRUD
+  und Ordner-Verwaltung wurden gegen die echten Server verifiziert.
 - Label-/Ordner-Typen: `1` = Label, `2` = Kontaktgruppe, `3` = Nutzer-Ordner,
   `4` = Systemordner. Type `0` ist ungültig (API 2011).
 - Batch-Endpunkte (`messages/read`, `label`, `unlabel`) antworten mit
@@ -83,10 +84,28 @@ verwendet `ID`, `Name`, `Status`, `Version`, `Simple`, `Tree` und `Sieve`.
 - `AutoSaveContacts` muss ein `int` sein (Bool führt zu API 2002).
 - Label-Farben müssen der Proton-Standardpalette entsprechen; freie
   Hex-Farben werden mit `Invalid color` (API 2001) abgelehnt.
-- Free-Konten haben ein Limit an Labels (Fehler bei Überschreitung).
+- Free-Konten haben Limits: max. 3 Ordner und max. 3 Labels (API 2011
+  bei Überschreitung).
+- Message-Drafts akzeptieren als `MIMEType` nur `text/plain` oder
+  `text/html` — `multipart/mixed` führt zu „The MIMEType only allows
+  text/html, or text/plain" (API 0). Der Body bleibt auch bei Anhängen
+  der reine Text; `multipart/mixed` gehört nicht ins Package
+  („Invalid package type", API 2001).
+- Signierte Sendungen verlangen Signaturen je Anhang
+  („One or more attachments are missing a signature", API 2011) —
+  deshalb senden wir mit Anhängen unsigniert.
+- Attachment-Upload: `POST mail/v4/attachments` ist **multipart/form-data**
+  mit `Filename`, `MIMEType`, optional `MessageID` und den binären Feldern
+  `KeyPackets` (PKESK, base64-dekodiert) und `DataPacket` (SEIPD);
+  JSON-Upload schlägt fehl (API 11101).
+- Attachment-Download: `GET mail/v4/attachments/{id}` liefert die binären
+  DataPackets (der `/blob`-Suffix existiert nicht, HTTP 404).
+- Endgültiges Löschen: `PUT mail/v4/messages/delete` mit `{'IDs': [...]}`;
+  `DELETE mail/v4/messages/{id}` existiert nicht (HTTP 405).
 
 ## Offene Punkte
 
-- Signierte Pakete sind nicht implementiert; der aktuelle Versand nutzt
-  verschlüsselte Pakete ohne zusätzliche detached Signature.
-- Anhänge sind nicht Teil des ersten Funktionsumfangs.
+- Attachment-Signaturen (`SignatureKeyPackets`) sind nicht implementiert;
+  Sendungen mit Anhängen werden deshalb unsigniert versendet.
+- Anhänge weiterleiten (Forward mit Original-Anhängen) ist nicht
+  implementiert.

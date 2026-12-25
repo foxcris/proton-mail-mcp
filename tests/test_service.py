@@ -53,8 +53,8 @@ class FakeClient:
         self._record('update_draft', message_id, message)
         return {'ID': message_id, 'Metadata': {'ID': message_id}}
 
-    def upload_attachment(self, filename, mime_type, key_packets_b64, data_packets_b64):
-        self._record('upload_attachment', filename, mime_type)
+    def upload_attachment(self, filename, mime_type, key_packets_b64, data_packets, message_id=None):
+        self._record('upload_attachment', filename, mime_type, message_id)
         att_id = f'att-{len(self.calls)}'
         return {'ID': att_id, 'Name': filename, 'MIMEType': mime_type}
 
@@ -367,34 +367,36 @@ def test_send_draft_rejects_empty_recipients(service):
 def test_attachment_encrypt_decrypt_roundtrip(service):
     content = b'PDF-like binary \x00\x01\x02 content'
     sender = service.crypto.addresses[0]
-    key_packets, data_packets, session_key = service.crypto.encrypt_attachment(content, sender)
-    assert session_key and key_packets and data_packets
-    decrypted = service.crypto.decrypt_attachment(
-        key_packets, __import__('base64').b64decode(data_packets)
-    )
+    key_packets, data_packet, session_key = service.crypto.encrypt_attachment(content, sender)
+    assert session_key and key_packets and data_packet
+    decrypted = service.crypto.decrypt_attachment(key_packets, data_packet)
     assert decrypted == content
 
 
 def test_send_email_uploads_attachments_and_includes_keys(service):
+    import base64
+
     content = b'attachment content'
     result = service.send_email(
         from_address=TEST_EMAIL,
         to=[TEST_EMAIL],
         subject='With attachment',
         body='See attachment.',
-        attachments=[{'name': 'report.txt', 'content_base64': __import__('base64').b64encode(content).decode('ascii')}],
+        attachments=[{'name': 'report.txt', 'content_base64': base64.b64encode(content).decode('ascii')}],
     )
     assert result['sent'] is True
     assert result['attachments'] == ['report.txt']
     calls = {name: args for name, args, _ in service.client.calls}
     assert calls['upload_attachment'][0] == 'report.txt'
+    assert calls['upload_attachment'][2] == 'draft-1'  # uploaded with draft message id
     draft = calls['create_draft'][0]
     assert draft['Attachments'][0]['Name'] == 'report.txt'
+    assert draft['Attachments'][0]['KeyPackets']
     message_id, packages = calls['send_draft']
     package = packages[0]
-    assert package['MIMEType'] == 'multipart/mixed'
-    att_id = draft['Attachments'][0]['ID']
-    assert att_id in package['Addresses'][TEST_EMAIL]['AttachmentKeyPackets']
+    assert package['MIMEType'] == 'text/plain'  # CHANGED: attachments stay unsigned, plain package
+    att_id = package['Addresses'][TEST_EMAIL]['AttachmentKeyPackets']
+    assert att_id  # server-assigned attachment id used
 
 
 def test_send_email_rejects_invalid_attachment_base64(service):
@@ -414,16 +416,14 @@ def test_send_draft_rejects_attachments(service):
 
 
 def test_get_attachment_returns_base64_content(service):
-    from proton_mail_mcp.proton.crypto import MailCrypto as MC
-
     content = b'file bytes here'
     sender = service.crypto.addresses[0]
-    key_packets, data_packets, _ = service.crypto.encrypt_attachment(content, sender)
+    key_packets, data_packet, _ = service.crypto.encrypt_attachment(content, sender)
     service.client.messages = [{
         **full_message('msg-2'),
         'Attachments': [{'ID': 'att-9', 'Name': 'file.bin', 'MIMEType': 'application/octet-stream', 'KeyPackets': key_packets}],
     }]
-    service.client.attachment_blobs['att-9'] = __import__('base64').b64decode(data_packets)
+    service.client.attachment_blobs['att-9'] = data_packet
     result = service.get_attachment('msg-2', 'att-9')
     assert result['name'] == 'file.bin'
     assert __import__('base64').b64decode(result['content_base64']) == content

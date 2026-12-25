@@ -492,9 +492,8 @@ class MailService:
             raise ValueError('at least one recipient is required')
         recipients = self._recipient_preferences(recipient_emails, allow_cleartext)  # CHANGED: shared helper
 
-        # CHANGED: upload encrypted attachments before draft creation
-        attachment_keys: dict[str, bytes] = {}
-        attachment_meta: list[dict] = []
+        # CHANGED: encrypt attachments up front, upload after draft creation
+        prepared: list[dict] = []  # {'name','mime','key_packets','data','session_key'}
         for attachment in attachments or []:
             name = attachment.get('name', '')
             content_b64 = attachment.get('content_base64', '')
@@ -505,30 +504,52 @@ class MailService:
             except Exception as error:
                 raise ValueError(f'attachment {name}: content_base64 is not valid base64') from error
             mime = attachment.get('mime_type') or 'application/octet-stream'
-            key_packets, data_packets, session_key = self.crypto.encrypt_attachment(content, sender)
-            uploaded = self.client.upload_attachment(name, mime, key_packets, data_packets)
-            att_id = uploaded.get('ID') or uploaded.get('id')
-            if not att_id:
-                raise ProtonApiException(f'upload attachment {name} missing ID')
-            attachment_keys[att_id] = session_key
-            attachment_meta.append({'ID': att_id, 'Name': name, 'Size': len(content), 'MIMEType': mime})
+            key_packets, data_packet, session_key = self.crypto.encrypt_attachment(content, sender)
+            prepared.append({
+                'name': name, 'mime': mime, 'key_packets': key_packets,
+                'data': data_packet, 'session_key': session_key, 'size': len(content),
+            })
 
         mime_type = 'text/html' if body_format == 'html' else 'text/plain'
-        if attachment_meta:
-            # CHANGED: Proton expects multipart/mixed when attachments are present
-            mime_type = 'multipart/mixed'
+        if prepared:
+            # CHANGED: Proton requires per-attachment signatures when the message
+            # is signed; not implemented, so attachments send unsigned
+            mime_type = 'text/html' if body_format == 'html' else 'text/plain'
+            sign = False
 
         message = self._draft_message(sender, to, cc, bcc, subject, body, body_format)  # CHANGED: shared builder
-        if attachment_meta:
-            message['Attachments'] = attachment_meta
+        if prepared:
+            message['Attachments'] = [
+                {
+                    'Name': item['name'],
+                    'Size': item['size'],
+                    'MIMEType': item['mime'],
+                    'KeyPackets': item['key_packets'],
+                }
+                for item in prepared
+            ]
         draft = self.client.create_draft(message)
         message_id = self._draft_id(draft)  # CHANGED: shared helper
+
+        # CHANGED: upload with the draft ID; use the server-assigned attachment IDs
+        attachment_keys: dict[str, bytes] = {}
+        uploaded_names: list[str] = []
+        for item in prepared:
+            uploaded = self.client.upload_attachment(
+                item['name'], item['mime'], item['key_packets'], item['data'], message_id
+            )
+            att_id = uploaded.get('ID') or uploaded.get('id')
+            if not att_id:
+                raise ProtonApiException(f'upload attachment {item["name"]} missing ID')
+            attachment_keys[att_id] = item['session_key']
+            uploaded_names.append(item['name'])
+
         package = self.crypto.build_package(
             body, mime_type, sender, recipients,
             attachment_keys=attachment_keys or None, sign=sign,
         )
         self.client.send_draft(message_id, [package])
-        return {'id': message_id, 'sent': True, 'signed': sign, 'attachments': [meta['Name'] for meta in attachment_meta]}
+        return {'id': message_id, 'sent': True, 'signed': sign, 'attachments': uploaded_names}
 
 
 def register_tools(mcp, service: MailService, read_only: bool = False) -> None:
