@@ -2,6 +2,13 @@
 # Multi-stage: dependency layer cached, non-root runtime.
 FROM python:3.14-slim AS build
 
+# Upgrade base packages at build time (APT_BUST busts the layer cache daily)
+ARG APT_BUST=1970-01-01
+RUN echo "${APT_BUST}" >/dev/null \
+    && apt-get update \
+    && apt-get -y upgrade \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
 ENV UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy
@@ -19,6 +26,13 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 
 # --- Runtime ---
 FROM python:3.14-slim
+
+# Upgrade base packages at build time (APT_BUST busts the layer cache daily)
+ARG APT_BUST=1970-01-01
+RUN echo "${APT_BUST}" >/dev/null \
+    && apt-get update \
+    && apt-get -y upgrade \
+    && rm -rf /var/lib/apt/lists/*
 
 RUN useradd --system --uid 1000 --no-create-home mcp
 WORKDIR /app
