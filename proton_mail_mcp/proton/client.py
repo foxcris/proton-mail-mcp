@@ -264,8 +264,36 @@ class ProtonClient:
             params={'Email': email, 'InternalOnly': 1},
         )
 
+    def upload_attachment(
+        self, filename: str, mime_type: str, key_packets_b64: str, data_packets_b64: str
+    ) -> dict:
+        # CHANGED: upload an encrypted attachment before draft creation
+        data = self._request(
+            'post',
+            'mail/v4/attachments',
+            json={
+                'Filename': filename,
+                'MIMEType': mime_type,
+                'Size': len(base64.b64decode(data_packets_b64)),
+                'KeyPackets': key_packets_b64,
+                'DataPackets': data_packets_b64,
+            },
+        )
+        return data.get('Attachment', data)
+
+    def get_attachment_blob(self, attachment_id: str) -> bytes:
+        # CHANGED: raw encrypted data packets of one attachment
+        response = self._session.get(
+            f'{MAIL_BASE}/mail/v4/attachments/{attachment_id}/blob',
+            headers=self._headers(MAIL_APP_VERSION),
+        )
+        if response.status_code < 200 or response.status_code >= 300:
+            raise ProtonApiException(
+                f'get attachment blob {attachment_id}', response.status_code
+            )
+        return response.content
+
     def create_draft(self, message: dict, parent_id: str | None = None, action: int | None = None) -> dict:
-        # CHANGED: parent_id + action (0=reply, 1=reply-all, 2=forward) for reply/forward
         payload: dict = {'Message': message, 'AttachmentKeyPackets': {}}
         if parent_id:
             payload['ParentID'] = parent_id

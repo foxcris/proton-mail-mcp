@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+
 from .config import Settings
 from .proton.client import ProtonClient
 from .proton.crypto import CryptoError, MailCrypto
@@ -15,6 +17,8 @@ READ_TOOL_NAMES = {
     'mail_list_folders',
     'mail_list_tags',
     'mail_list_filters',
+    'mail_list_attachments',
+    'mail_get_attachment',
 }
 WRITE_TOOL_NAMES = {
     'mail_send',
@@ -340,9 +344,45 @@ class MailService:
         if not recipient_emails:
             raise ValueError('draft has no recipients')
         recipients = self._recipient_preferences(recipient_emails)
-        package = self.crypto.build_package(body, mime_type, sender, recipients)
+        if raw.get('Attachments'):
+            # CHANGED: attachment session keys of existing drafts cannot be recovered
+            # from KeyPackets with PGPym; sending drafts with attachments is unsupported
+            raise ValueError('sending drafts with attachments is not supported')
+        package = self.crypto.build_package(body, mime_type, sender, recipients, sign=True)
         self.client.send_draft(draft_id, [package])
         return {'id': draft_id, 'sent': True, 'to': to}
+
+    def list_attachments(self, message_id: str) -> list[dict]:
+        # CHANGED: attachment metadata for one message
+        raw = self.client.get_message(message_id)
+        return [
+            {
+                'id': attachment.get('ID', ''),
+                'name': attachment.get('Name', ''),
+                'size': attachment.get('Size'),
+                'mime_type': attachment.get('MIMEType', ''),
+            }
+            for attachment in raw.get('Attachments') or []
+        ]
+
+    def get_attachment(self, message_id: str, attachment_id: str) -> dict:
+        # CHANGED: decrypt one attachment to base64 content
+        raw = self.client.get_message(message_id)
+        attachment = next(
+            (att for att in raw.get('Attachments') or [] if att.get('ID') == attachment_id),
+            None,
+        )
+        if attachment is None or not attachment.get('KeyPackets'):
+            raise ValueError(f'attachment {attachment_id} not found on message {message_id}')
+        blob = self.client.get_attachment_blob(attachment_id)
+        content = self.crypto.decrypt_attachment(attachment['KeyPackets'], blob)
+        return {
+            'id': attachment_id,
+            'name': attachment.get('Name', ''),
+            'mime_type': attachment.get('MIMEType', ''),
+            'size': len(content),
+            'content_base64': base64.b64encode(content).decode('ascii'),
+        }
 
     def reply_message(
         self,
@@ -435,6 +475,8 @@ class MailService:
         bcc: list[str] | None = None,
         body_format: str = 'text',
         allow_cleartext: bool = False,
+        attachments: list[dict] | None = None,
+        sign: bool = True,
     ) -> dict:
         self.require_write()
         if body_format not in {'text', 'html'}:
@@ -450,12 +492,43 @@ class MailService:
             raise ValueError('at least one recipient is required')
         recipients = self._recipient_preferences(recipient_emails, allow_cleartext)  # CHANGED: shared helper
 
+        # CHANGED: upload encrypted attachments before draft creation
+        attachment_keys: dict[str, bytes] = {}
+        attachment_meta: list[dict] = []
+        for attachment in attachments or []:
+            name = attachment.get('name', '')
+            content_b64 = attachment.get('content_base64', '')
+            if not name or not content_b64:
+                raise ValueError('each attachment needs name and content_base64')
+            try:
+                content = base64.b64decode(content_b64)
+            except Exception as error:
+                raise ValueError(f'attachment {name}: content_base64 is not valid base64') from error
+            mime = attachment.get('mime_type') or 'application/octet-stream'
+            key_packets, data_packets, session_key = self.crypto.encrypt_attachment(content, sender)
+            uploaded = self.client.upload_attachment(name, mime, key_packets, data_packets)
+            att_id = uploaded.get('ID') or uploaded.get('id')
+            if not att_id:
+                raise ProtonApiException(f'upload attachment {name} missing ID')
+            attachment_keys[att_id] = session_key
+            attachment_meta.append({'ID': att_id, 'Name': name, 'Size': len(content), 'MIMEType': mime})
+
+        mime_type = 'text/html' if body_format == 'html' else 'text/plain'
+        if attachment_meta:
+            # CHANGED: Proton expects multipart/mixed when attachments are present
+            mime_type = 'multipart/mixed'
+
         message = self._draft_message(sender, to, cc, bcc, subject, body, body_format)  # CHANGED: shared builder
+        if attachment_meta:
+            message['Attachments'] = attachment_meta
         draft = self.client.create_draft(message)
         message_id = self._draft_id(draft)  # CHANGED: shared helper
-        package = self.crypto.build_package(body, 'text/html' if body_format == 'html' else 'text/plain', sender, recipients)
+        package = self.crypto.build_package(
+            body, mime_type, sender, recipients,
+            attachment_keys=attachment_keys or None, sign=sign,
+        )
         self.client.send_draft(message_id, [package])
-        return {'id': message_id, 'sent': True}
+        return {'id': message_id, 'sent': True, 'signed': sign, 'attachments': [meta['Name'] for meta in attachment_meta]}
 
 
 def register_tools(mcp, service: MailService, read_only: bool = False) -> None:
@@ -500,6 +573,16 @@ def register_tools(mcp, service: MailService, read_only: bool = False) -> None:
         """List Proton filter rules."""
         return service.client.get_filters()
 
+    @mcp.tool
+    async def mail_list_attachments(message_id: str) -> list[dict]:
+        """List attachment metadata of one message."""
+        return service.list_attachments(message_id)
+
+    @mcp.tool
+    async def mail_get_attachment(message_id: str, attachment_id: str) -> dict:
+        """Read one attachment; content is returned base64-encoded."""
+        return service.get_attachment(message_id, attachment_id)
+
     if read_only:
         return
 
@@ -513,9 +596,15 @@ def register_tools(mcp, service: MailService, read_only: bool = False) -> None:
         bcc: list[str] | None = None,
         body_format: str = 'text',
         allow_cleartext: bool = False,
+        attachments: list[dict] | None = None,
+        sign: bool = True,
     ) -> dict:
-        """Send a text or HTML email using Proton encrypted packages."""
-        return service.send_email(from_address, to, subject, body, cc, bcc, body_format, allow_cleartext)
+        """Send a text or HTML email using Proton encrypted packages.
+
+        attachments: list of {'name': str, 'content_base64': str, 'mime_type'?: str}.
+        The message is signed with the sender key by default (sign=False to skip).
+        """
+        return service.send_email(from_address, to, subject, body, cc, bcc, body_format, allow_cleartext, attachments, sign)
 
     @mcp.tool
     async def mail_create_draft(

@@ -147,12 +147,70 @@ class MailCrypto:
             raise CryptoError('draft encryption failed') from error
         return str(encrypted)
 
+    def encrypt_attachment(self, data: bytes, sender: UnlockedAddress) -> tuple[str, str, bytes]:
+        """Encrypt one attachment: returns (key_packets_b64, data_packets_b64, session_key)."""
+        if not data:
+            raise CryptoError('empty attachment data')
+        session_key = SymmetricKeyAlgorithm.AES256.gen_key()
+        if not isinstance(session_key, bytes):
+            session_key = bytes(session_key)
+        try:
+            key = _load_key(sender.public_key)
+            encrypted = key.encrypt(
+                PGPMessage.new(data), sessionkey=session_key, cipher=SymmetricKeyAlgorithm.AES256
+            )
+            key_packet, data_packet = split_key_and_data_packets(bytes(encrypted))
+        except CryptoError:
+            raise
+        except Exception as error:
+            raise CryptoError('attachment encryption failed') from error
+        return (
+            base64.b64encode(key_packet).decode('ascii'),
+            base64.b64encode(data_packet).decode('ascii'),
+            session_key,
+        )
+
+    def decrypt_attachment(self, key_packets_b64: str, data: bytes) -> bytes:
+        """Decrypt attachment key packets plus blob data back to raw file bytes."""
+        if not key_packets_b64 or not data:
+            raise CryptoError('attachment is missing key packets or data')
+        try:
+            combined = base64.b64decode(key_packets_b64) + data
+        except Exception as error:
+            raise CryptoError('attachment key packets are not valid base64') from error
+        errors = 0
+        for address in self.addresses:
+            key = _load_key(address.private_key)
+            try:
+                message = _load_message(combined)
+                if address.passphrase:
+                    with key.unlock(address.passphrase):
+                        decrypted = key.decrypt(message)
+                else:
+                    decrypted = key.decrypt(message)
+            except Exception:
+                errors += 1
+                continue
+            value = decrypted.message
+            if isinstance(value, str):
+                return value.encode('utf-8')
+            if isinstance(value, bytearray):
+                return bytes(value)
+            if isinstance(value, bytes):
+                return value
+            raise CryptoError('attachment decryption returned an unsupported type')
+        if errors == len(self.addresses):
+            raise CryptoError('attachment could not be decrypted with unlocked address keys')
+        raise CryptoError('no address keys available')
+
     def build_package(
         self,
         body: str,
         mime_type: str,
         sender: UnlockedAddress,
         recipients: list[RecipientPreference],
+        attachment_keys: dict[str, bytes] | None = None,
+        sign: bool = False,
     ) -> dict:
         """Build one encrypted Proton package with per-recipient key packets."""
         session_key = SymmetricKeyAlgorithm.AES256.gen_key()
@@ -162,11 +220,25 @@ class MailCrypto:
         if not encrypted_recipients:
             raise CryptoError('no recipient public key available')
 
+        # CHANGED: sign-then-encrypt like the official clients (signature lives
+        # inside the encrypted data packet; recipients verify with the sender key)
+        plaintext = PGPMessage.new(body)
+        if sign:
+            try:
+                sender_key = _load_key(sender.private_key)
+                if sender.passphrase:
+                    with sender_key.unlock(sender.passphrase):
+                        plaintext |= sender_key.sign(plaintext)
+                else:
+                    plaintext |= sender_key.sign(plaintext)
+            except Exception as error:
+                raise CryptoError('message signing failed') from error
+
         anchor = encrypted_recipients[0]
         try:
             anchor_key = _load_key(anchor.public_keys[0])
             encrypted = anchor_key.encrypt(
-                PGPMessage.new(body), sessionkey=session_key, cipher=SymmetricKeyAlgorithm.AES256
+                plaintext, sessionkey=session_key, cipher=SymmetricKeyAlgorithm.AES256
             )
             key_packet, data_packet = split_key_and_data_packets(bytes(encrypted))
         except Exception as error:
@@ -182,6 +254,7 @@ class MailCrypto:
         package['Addresses'][anchor.email] = {
             'Type': 1,
             'BodyKeyPacket': base64.b64encode(key_packet).decode('ascii'),
+            'Signature': 1 if sign else 0,  # CHANGED: always present like the official clients
         }
         package['Type'] |= 1
 
@@ -197,8 +270,30 @@ class MailCrypto:
             package['Addresses'][recipient.email] = {
                 'Type': 1,
                 'BodyKeyPacket': base64.b64encode(recipient_key_packet).decode('ascii'),
+                'Signature': 1 if sign else 0,  # CHANGED: always present like the official clients
             }
             package['Type'] |= 1
+
+        # CHANGED: per-recipient attachment key packets for the encrypt-to-all scheme
+        attachment_keys = attachment_keys or {}
+        for recipient in encrypted_recipients:
+            if not attachment_keys:
+                break
+            recipient_entry = package['Addresses'].get(recipient.email)
+            if recipient_entry is None:
+                continue
+            att_packets: dict[str, str] = {}
+            for att_id, att_session_key in attachment_keys.items():
+                try:
+                    key = _load_key(recipient.public_keys[0])
+                    key_only = key.encrypt(
+                        PGPMessage.new(''), sessionkey=att_session_key, cipher=SymmetricKeyAlgorithm.AES256
+                    )
+                    att_key_packet, _ = split_key_and_data_packets(bytes(key_only))
+                except Exception as error:
+                    raise CryptoError(f'attachment key packet encryption failed for {recipient.email}') from error
+                att_packets[att_id] = base64.b64encode(att_key_packet).decode('ascii')
+            recipient_entry['AttachmentKeyPackets'] = att_packets
 
         for recipient in recipients:
             if recipient.public_keys:
@@ -211,4 +306,13 @@ class MailCrypto:
                 'Key': base64.b64encode(session_key).decode('ascii'),
                 'Algorithm': 'aes256',
             }
+            if attachment_keys:
+                # CHANGED: cleartext recipients receive attachment session keys openly
+                package['AttachmentKeys'] = {
+                    att_id: {
+                        'Key': base64.b64encode(att_key).decode('ascii'),
+                        'Algorithm': 'aes256',
+                    }
+                    for att_id, att_key in attachment_keys.items()
+                }
         return package

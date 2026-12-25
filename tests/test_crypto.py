@@ -63,6 +63,54 @@ def test_draft_and_package_roundtrip(test_key):
         assert key_decrypt(test_key, key_packet + data_packet) == 'package body'
 
 
+def test_build_package_signature_roundtrip(test_key):
+    private_key = str(test_key)
+    public_key = str(test_key.pubkey)
+    address = UnlockedAddress(
+        id='addr-1',
+        email='test@example.com',
+        private_key=private_key,
+        passphrase='test-only',
+        public_key=public_key,
+    )
+    crypto = MailCrypto([address])
+
+    package = crypto.build_package(
+        'signed body',
+        'text/plain',
+        address,
+        [RecipientPreference('test@example.com', [public_key], False)],
+        sign=True,
+    )
+    assert package['Addresses']['test@example.com']['Signature'] == 1
+
+    key_packet = base64.b64decode(package['Addresses']['test@example.com']['BodyKeyPacket'])
+    data_packet = base64.b64decode(package['Body'])
+    with test_key.unlock('test-only'):
+        decrypted = test_key.decrypt(PGPMessage.from_blob(key_packet + data_packet))
+    assert decrypted.message == 'signed body'
+    assert decrypted.signatures  # signature is embedded in the encrypted data
+
+
+def test_build_package_unsigned_has_signature_field_zero(test_key):
+    private_key = str(test_key)
+    public_key = str(test_key.pubkey)
+    address = UnlockedAddress(
+        id='addr-1',
+        email='test@example.com',
+        private_key=private_key,
+        passphrase='test-only',
+        public_key=public_key,
+    )
+    crypto = MailCrypto([address])
+    package = crypto.build_package(
+        'body', 'text/plain', address,
+        [RecipientPreference('test@example.com', [public_key], False)],
+        sign=False,
+    )
+    assert package['Addresses']['test@example.com']['Signature'] == 0
+
+
 def key_decrypt(key: PGPKey, data: str | bytes) -> str:
     message = PGPMessage.from_blob(data)
     if isinstance(message, tuple):

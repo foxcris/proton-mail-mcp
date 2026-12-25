@@ -32,6 +32,7 @@ class FakeClient:
         self._labels = {1: user_labels(), 3: nested_folders(), 4: system_folders()}
         self.messages = [full_message('msg-1', label_ids=['label-1'])]
         self.filters = sample_filters()
+        self.attachment_blobs: dict[str, bytes] = {}
 
     def _record(self, name, *args, **kwargs):
         self.calls.append((name, args, kwargs))
@@ -51,6 +52,15 @@ class FakeClient:
     def update_draft(self, message_id, message):
         self._record('update_draft', message_id, message)
         return {'ID': message_id, 'Metadata': {'ID': message_id}}
+
+    def upload_attachment(self, filename, mime_type, key_packets_b64, data_packets_b64):
+        self._record('upload_attachment', filename, mime_type)
+        att_id = f'att-{len(self.calls)}'
+        return {'ID': att_id, 'Name': filename, 'MIMEType': mime_type}
+
+    def get_attachment_blob(self, attachment_id):
+        self._record('get_attachment_blob', attachment_id)
+        return self.attachment_blobs.get(attachment_id, b'')
 
     def mark_messages(self, message_ids, read=True):
         self._record('mark_messages', message_ids, read)
@@ -350,6 +360,82 @@ def test_send_draft_rejects_empty_recipients(service):
     service.client.messages = [empty]
     with pytest.raises(ValueError, match='recipients'):
         service.send_draft('msg-empty')
+
+
+# --- Phase C: attachments ---
+
+def test_attachment_encrypt_decrypt_roundtrip(service):
+    content = b'PDF-like binary \x00\x01\x02 content'
+    sender = service.crypto.addresses[0]
+    key_packets, data_packets, session_key = service.crypto.encrypt_attachment(content, sender)
+    assert session_key and key_packets and data_packets
+    decrypted = service.crypto.decrypt_attachment(
+        key_packets, __import__('base64').b64decode(data_packets)
+    )
+    assert decrypted == content
+
+
+def test_send_email_uploads_attachments_and_includes_keys(service):
+    content = b'attachment content'
+    result = service.send_email(
+        from_address=TEST_EMAIL,
+        to=[TEST_EMAIL],
+        subject='With attachment',
+        body='See attachment.',
+        attachments=[{'name': 'report.txt', 'content_base64': __import__('base64').b64encode(content).decode('ascii')}],
+    )
+    assert result['sent'] is True
+    assert result['attachments'] == ['report.txt']
+    calls = {name: args for name, args, _ in service.client.calls}
+    assert calls['upload_attachment'][0] == 'report.txt'
+    draft = calls['create_draft'][0]
+    assert draft['Attachments'][0]['Name'] == 'report.txt'
+    message_id, packages = calls['send_draft']
+    package = packages[0]
+    assert package['MIMEType'] == 'multipart/mixed'
+    att_id = draft['Attachments'][0]['ID']
+    assert att_id in package['Addresses'][TEST_EMAIL]['AttachmentKeyPackets']
+
+
+def test_send_email_rejects_invalid_attachment_base64(service):
+    with pytest.raises(ValueError, match='base64'):
+        service.send_email(
+            from_address=TEST_EMAIL, to=[TEST_EMAIL], subject='x', body='y',
+            attachments=[{'name': 'a.txt', 'content_base64': '!!!not-base64!!!'}],
+        )
+
+
+def test_send_draft_rejects_attachments(service):
+    with_att = full_message('msg-att')
+    with_att['Attachments'] = [{'ID': 'att-1', 'Name': 'f.txt', 'KeyPackets': 'abc'}]
+    service.client.messages = [with_att]
+    with pytest.raises(ValueError, match='attachments'):
+        service.send_draft('msg-att')
+
+
+def test_get_attachment_returns_base64_content(service):
+    from proton_mail_mcp.proton.crypto import MailCrypto as MC
+
+    content = b'file bytes here'
+    sender = service.crypto.addresses[0]
+    key_packets, data_packets, _ = service.crypto.encrypt_attachment(content, sender)
+    service.client.messages = [{
+        **full_message('msg-2'),
+        'Attachments': [{'ID': 'att-9', 'Name': 'file.bin', 'MIMEType': 'application/octet-stream', 'KeyPackets': key_packets}],
+    }]
+    service.client.attachment_blobs['att-9'] = __import__('base64').b64decode(data_packets)
+    result = service.get_attachment('msg-2', 'att-9')
+    assert result['name'] == 'file.bin'
+    assert __import__('base64').b64decode(result['content_base64']) == content
+
+
+def test_list_attachments_maps_metadata(service):
+    service.client.messages = [{
+        **full_message('msg-3'),
+        'Attachments': [{'ID': 'att-1', 'Name': 'doc.pdf', 'Size': 42, 'MIMEType': 'application/pdf', 'KeyPackets': 'x'}],
+    }]
+    result = service.list_attachments('msg-3')
+    assert result == [{'id': 'att-1', 'name': 'doc.pdf', 'size': 42, 'mime_type': 'application/pdf'}]
 
 
 async def test_tool_create_draft_registered_and_write_gated(service):
