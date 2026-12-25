@@ -28,6 +28,9 @@ jobs:
 
   trivy:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
     steps:
       - uses: actions/checkout@v4
       - name: Build container image
@@ -56,6 +59,21 @@ jobs:
             jq -r '.Results[]? | .Target as $t | (.Vulnerabilities // [])[] | "- \($t): \(.VulnerabilityID) \(.PkgName) \(.InstalledVersion) -> \(.FixedVersion // "n/a") (\(.Severity))"' trivy-image.json
           } >> "$GITHUB_STEP_SUMMARY"
           if [ "$count" -gt 0 ]; then exit 1; fi
+      - name: Convert image scan to SARIF
+        if: always()
+        run: |
+          trivy image \
+            --ignore-unfixed \
+            --severity CRITICAL,HIGH \
+            --format sarif \
+            --output trivy-image.sarif \
+            proton-mail-mcp:ci
+      - name: Upload image scan to code scanning
+        if: always()
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: trivy-image.sarif
+          category: trivy-image
 
   build-and-push:
     needs: [pytest, trivy]
