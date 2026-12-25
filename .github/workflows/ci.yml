@@ -84,8 +84,10 @@ jobs:
           if [ "$count" -eq 0 ]; then echo "no findings"; exit 0; fi
           body=$(jq -r '.Results[]? | .Target as $t | (.Vulnerabilities // [])[] | "- \($t): **\(.VulnerabilityID)** \(.PkgName) \(.InstalledVersion) -> \(.FixedVersion // "n/a") (\(.Severity)) pkgpath=\(.PkgPath // "-")"' trivy-image.json)
           debug=$(docker run --rm --user root --entrypoint /bin/sh proton-mail-mcp:ci -c "find / -name 'setuptools*' -not -path '*/node_modules/*' 2>/dev/null; echo '--- pip show'; pip show setuptools 2>&1; echo '--- import'; python -c 'import setuptools; print(setuptools.__version__, setuptools.__file__)' 2>&1" || true)
+          trivy image --list-all-pkgs --format json --output pkgs.json proton-mail-mcp:ci || true
+          setuptools_layers=$(jq -r '.Results[]? | .Packages // [] | .[] | select(.Name=="setuptools") | "setuptools \(.Version) layer=\(.Layer.DiffID // "-")"' pkgs.json || true)
           run_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-          full=$(printf '%s\n\nRun: %s\nCommit: %s\n\n<details><summary>setuptools debug</summary>\n\n```\n%s\n```\n</details>\n' "$body" "$run_url" "${{ github.sha }}" "$debug")
+          full=$(printf '%s\n\nRun: %s\nCommit: %s\n\n<details><summary>setuptools debug</summary>\n\n```\n%s\n```\n</details>\n\n<details><summary>setuptools layers</summary>\n\n```\n%s\n```\n</details>\n' "$body" "$run_url" "${{ github.sha }}" "$debug" "$setuptools_layers")
           num=$(gh issue list --state open --search "trivy image scan findings in:title" --json number --jq '.[0].number // ""')
           if [ -n "$num" ]; then
             gh issue comment "$num" --body "$full"
