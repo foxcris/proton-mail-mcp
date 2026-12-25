@@ -1,0 +1,14 @@
+.venv/
+.git/
+.gitignore
+.tmp/
+.pytest_cache/
+.env
+.env.example
+tests/
+docs/
+AGENTS.md
+README.md
+proton_mail_mcp.egg-info/
+__pycache__/
+*.pyc

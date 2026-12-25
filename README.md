@@ -114,3 +114,19 @@ aufgerufen würde.
 ```bash
 uv run pytest tests/ -q
 ```
+
+## Container
+
+Multi-stage-Image (non-root, Healthcheck auf dem Endpunkt inkl. 401-Check):
+
+```bash
+docker compose up -d --build
+```
+
+Die Konfiguration kommt aus `.env` (Vorlage `.env.example`). Der Container
+bindet intern auf `0.0.0.0`, der Host-Port ist loopback-only
+(`127.0.0.1:8099:8099`). MCP-Clients verbinden sich mit
+`http://127.0.0.1:8099/mcp` und dem Bearer-Token aus `MCP_AUTH_TOKEN`.
+
+Auf dem Docker-Host (`home2.lan`): Repo clonen, `.env` anlegen (chmod 600),
+`docker compose up -d --build`.

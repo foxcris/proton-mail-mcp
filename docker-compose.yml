@@ -1,0 +1,14 @@
+services:
+  proton-mail-mcp:
+    build: .
+    image: proton-mail-mcp:latest
+    container_name: proton-mail-mcp
+    env_file: .env
+    environment:
+      # bind inside the container; host binding stays loopback-only
+      MCP_HOST: 0.0.0.0
+    ports:
+      - '127.0.0.1:8099:8099'
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
