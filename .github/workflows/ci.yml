@@ -82,7 +82,7 @@ jobs:
         run: |
           count=$(jq '[.Results[]?.Vulnerabilities // [] | length] | add // 0' trivy-image.json)
           if [ "$count" -eq 0 ]; then echo "no findings"; exit 0; fi
-          body=$(jq -r '.Results[]? | .Target as $t | (.Vulnerabilities // [])[] | "- \($t): **\(.VulnerabilityID)** \(.PkgName) \(.InstalledVersion) -> \(.FixedVersion // "n/a") (\(.Severity))"' trivy-image.json)
+          body=$(jq -r '.Results[]? | .Target as $t | (.Vulnerabilities // [])[] | "- \($t): **\(.VulnerabilityID)** \(.PkgName) \(.InstalledVersion) -> \(.FixedVersion // "n/a") (\(.Severity)) pkgpath=\(.PkgPath // "-")"' trivy-image.json)
           run_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
           full=$(printf '%s\n\nRun: %s\nCommit: %s\n' "$body" "$run_url" "${{ github.sha }}")
           num=$(gh issue list --state open --search "trivy image scan findings in:title" --json number --jq '.[0].number // ""')
