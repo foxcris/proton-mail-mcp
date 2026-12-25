@@ -130,3 +130,23 @@ bindet intern auf `0.0.0.0`, der Host-Port ist loopback-only
 
 Auf dem Docker-Host (`home2.lan`): Repo clonen, `.env` anlegen (chmod 600),
 `docker compose up -d --build`.
+
+## CI
+
+GitHub-Actions-Pipeline (wie in `proton-calendar-ha`):
+
+1. **pytest** — komplette Testsuite unter Python 3.14 via uv
+2. **trivy** — Container-Build + Vulnerability-Scan (fs + Image,
+   CRITICAL/HIGH brechen den Build)
+3. **build-and-push** — bei Push auf `main` wird das Image nach
+   `ghcr.io/foxcris/proton-mail-mcp` geschoben (Tags `latest` + Commit-SHA)
+
+Wöchentlicher Cron-Lauf fängt aktualisierte CVE-Datenbanken und neue
+Basisimage-Updates ab; Dependabot aktualisiert Docker-/Pip-/Actions-Pins.
+
+Deploy des gebauten Images auf dem Docker-Host:
+
+```bash
+docker compose pull   # oder: image: ghcr.io/foxcris/proton-mail-mcp:latest
+docker compose up -d
+```

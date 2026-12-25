@@ -1,7 +1,7 @@
 services:
   proton-mail-mcp:
-    build: .
-    image: proton-mail-mcp:latest
+    build: .  # optional: lokaler Build; ohne --build wird das CI-Image gezogen
+    image: ghcr.io/foxcris/proton-mail-mcp:latest
     container_name: proton-mail-mcp
     env_file: .env
     environment:
