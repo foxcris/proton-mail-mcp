@@ -92,8 +92,12 @@ verwendet `ID`, `Name`, `Status`, `Version`, `Simple`, `Tree` und `Sieve`.
   der reine Text; `multipart/mixed` gehört nicht ins Package
   („Invalid package type", API 2001).
 - Signierte Sendungen verlangen Signaturen je Anhang
-  („One or more attachments are missing a signature", API 2011) —
-  deshalb senden wir mit Anhängen unsigniert.
+  („One or more attachments are missing a signature", API 2011):
+  die detached Signatur über die Klartext-Anhangsdaten geht als binäre
+  OpenPGP-Pakete im multipart-Feld `Signature` beim Attachment-Upload mit
+  (Referenz: WebClient attachmentUploader.ts; armored führte zu HTTP 500).
+  Live verifiziert: signierter Versand mit signiertem Anhang wird
+  akzeptiert und das empfangene Attachment trägt das `Signature`-Feld.
 - Attachment-Upload: `POST mail/v4/attachments` ist **multipart/form-data**
   mit `Filename`, `MIMEType`, optional `MessageID` und den binären Feldern
   `KeyPackets` (PKESK, base64-dekodiert) und `DataPacket` (SEIPD);
@@ -105,7 +109,5 @@ verwendet `ID`, `Name`, `Status`, `Version`, `Simple`, `Tree` und `Sieve`.
 
 ## Offene Punkte
 
-- Attachment-Signaturen (`SignatureKeyPackets`) sind nicht implementiert;
-  Sendungen mit Anhängen werden deshalb unsigniert versendet.
 - Anhänge weiterleiten (Forward mit Original-Anhängen) ist nicht
   implementiert.

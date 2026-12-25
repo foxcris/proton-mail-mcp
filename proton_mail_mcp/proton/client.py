@@ -266,10 +266,16 @@ class ProtonClient:
         )
 
     def upload_attachment(
-        self, filename: str, mime_type: str, key_packets_b64: str, data_packets: bytes, message_id: str | None = None
+        self,
+        filename: str,
+        mime_type: str,
+        key_packets_b64: str,
+        data_packets: bytes,
+        message_id: str | None = None,
+        signature: bytes | None = None,
     ) -> dict:
         # CHANGED: upload is multipart/form-data with binary packets, not JSON
-        # (reference: hydroxide CreateAttachment)
+        # (reference: hydroxide CreateAttachment; Signature per WebClient attachmentUploader)
         headers = self._headers(MAIL_APP_VERSION)
         headers.pop('Content-Type', None)  # multipart boundary must set it
         multipart = CurlMime()
@@ -287,6 +293,11 @@ class ProtonClient:
             content_type='application/octet-stream',
             data=data_packets,
         )
+        if signature:
+            multipart.addpart(
+                name='Signature', filename='Signature.pgp',
+                data=signature,
+            )
         response = self._session.post(
             f'{MAIL_BASE}/mail/v4/attachments', headers=headers, multipart=multipart
         )

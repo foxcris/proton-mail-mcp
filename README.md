@@ -15,7 +15,7 @@ OpenPGP-Operationen in-process.
   Service-Layer mit Testdaten (Ordner-Hierarchie, Tags, Mails, Anhänge).
 - **Live verifiziert** (Test-Konto): Login mit 2FA, Key-Entsperrung, Lesen mit
   Body-Entschlüsselung, Ordner-Hierarchie (2 Ebenen), Tags, Senden (signiert,
-  mit und ohne Anhang), Anhang-Entschlüsselung, Entwürfe
+  mit und ohne signiertem Anhang), Anhang-Entschlüsselung, Entwürfe
   (anlegen/bearbeiten/senden), Antworten, Mark-as-Read, Verschieben
   (Archiv/Trash), Star, erweiterte Suche, Filter anlegen/löschen.
   Details und API-Besonderheiten: `docs/proton-mail-api.md`.
@@ -94,9 +94,6 @@ aufgerufen würde.
 
 ## Bekannte Einschränkungen
 
-- Nachrichten mit Anhängen werden **unsigniert** gesendet — Proton verlangt
-  für signierte Sendungen auch Signaturen je Anhang (`SignatureKeyPackets`),
-  die noch nicht implementiert sind.
 - Entwürfe mit Anhängen können nicht gesendet werden (Session-Key-Recovery
   aus `KeyPackets` mit PGPym nicht möglich).
 - Beim Weiterleiten werden Anhänge des Originals nicht mitgeschickt.

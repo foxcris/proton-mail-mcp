@@ -53,8 +53,8 @@ class FakeClient:
         self._record('update_draft', message_id, message)
         return {'ID': message_id, 'Metadata': {'ID': message_id}}
 
-    def upload_attachment(self, filename, mime_type, key_packets_b64, data_packets, message_id=None):
-        self._record('upload_attachment', filename, mime_type, message_id)
+    def upload_attachment(self, filename, mime_type, key_packets_b64, data_packets, message_id=None, signature=None):
+        self._record('upload_attachment', filename, mime_type, message_id, signature=signature)
         att_id = f'att-{len(self.calls)}'
         return {'ID': att_id, 'Name': filename, 'MIMEType': mime_type}
 
@@ -371,6 +371,36 @@ def test_attachment_encrypt_decrypt_roundtrip(service):
     assert session_key and key_packets and data_packet
     decrypted = service.crypto.decrypt_attachment(key_packets, data_packet)
     assert decrypted == content
+
+
+def test_attachment_signature_is_verifiable(service):
+    from pgpy import PGPKey, PGPMessage, PGPSignature
+
+    content = b'signed attachment content'
+    sender = service.crypto.addresses[0]
+    signature = service.crypto.sign_attachment(content, sender)
+    assert isinstance(signature, bytes) and signature
+    # verify: attach the detached signature to a fresh message of the same data
+    message = PGPMessage.new(content)
+    message |= PGPSignature.from_blob(signature)
+    pubkey = PGPKey.from_blob(sender.public_key)
+    pubkey = pubkey[0] if isinstance(pubkey, tuple) else pubkey
+    pubkey.verify(message)  # raises PGPError if signature invalid
+
+
+def test_send_email_with_signing_includes_attachment_signature(service):
+    import base64
+
+    result = service.send_email(
+        from_address=TEST_EMAIL,
+        to=[TEST_EMAIL],
+        subject='Signed with attachment',
+        body='Signed body.',
+        attachments=[{'name': 'report.txt', 'content_base64': base64.b64encode(b'x').decode('ascii')}],
+    )
+    assert result['signed'] is True
+    call = next(call for call in service.client.calls if call[0] == 'upload_attachment')
+    assert call[2]['signature']  # detached signature was uploaded (kwargs)
 
 
 def test_send_email_uploads_attachments_and_includes_keys(service):

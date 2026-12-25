@@ -493,7 +493,7 @@ class MailService:
         recipients = self._recipient_preferences(recipient_emails, allow_cleartext)  # CHANGED: shared helper
 
         # CHANGED: encrypt attachments up front, upload after draft creation
-        prepared: list[dict] = []  # {'name','mime','key_packets','data','session_key'}
+        prepared: list[dict] = []  # {'name','mime','key_packets','data','session_key','signature'}
         for attachment in attachments or []:
             name = attachment.get('name', '')
             content_b64 = attachment.get('content_base64', '')
@@ -505,17 +505,17 @@ class MailService:
                 raise ValueError(f'attachment {name}: content_base64 is not valid base64') from error
             mime = attachment.get('mime_type') or 'application/octet-stream'
             key_packets, data_packet, session_key = self.crypto.encrypt_attachment(content, sender)
+            # CHANGED: Proton requires per-attachment signatures on signed messages
+            # (API 2011 'missing signature'); detached signature over the raw data,
+            # sent as the multipart 'Signature' field (per WebClient attachmentUploader)
+            signature = self.crypto.sign_attachment(content, sender) if sign else None
             prepared.append({
                 'name': name, 'mime': mime, 'key_packets': key_packets,
-                'data': data_packet, 'session_key': session_key, 'size': len(content),
+                'data': data_packet, 'session_key': session_key,
+                'signature': signature, 'size': len(content),
             })
 
         mime_type = 'text/html' if body_format == 'html' else 'text/plain'
-        if prepared:
-            # CHANGED: Proton requires per-attachment signatures when the message
-            # is signed; not implemented, so attachments send unsigned
-            mime_type = 'text/html' if body_format == 'html' else 'text/plain'
-            sign = False
 
         message = self._draft_message(sender, to, cc, bcc, subject, body, body_format)  # CHANGED: shared builder
         if prepared:
@@ -536,7 +536,8 @@ class MailService:
         uploaded_names: list[str] = []
         for item in prepared:
             uploaded = self.client.upload_attachment(
-                item['name'], item['mime'], item['key_packets'], item['data'], message_id
+                item['name'], item['mime'], item['key_packets'], item['data'], message_id,
+                signature=item['signature'],
             )
             att_id = uploaded.get('ID') or uploaded.get('id')
             if not att_id:

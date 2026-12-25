@@ -147,6 +147,24 @@ class MailCrypto:
             raise CryptoError('draft encryption failed') from error
         return str(encrypted)
 
+    def sign_attachment(self, data: bytes, sender: UnlockedAddress) -> bytes:
+        """Create a detached signature over the raw attachment data, binary packets.
+
+        Reference: Proton WebClients attachmentUploader.ts sends it as the
+        multipart field 'Signature' (binary, like CryptoProxy format='binary').
+        """
+        try:
+            key = _load_key(sender.private_key)
+            message = PGPMessage.new(data)
+            if sender.passphrase:
+                with key.unlock(sender.passphrase):
+                    signature = key.sign(message)
+            else:
+                signature = key.sign(message)
+        except Exception as error:
+            raise CryptoError('attachment signing failed') from error
+        return bytes(signature)
+
     def encrypt_attachment(self, data: bytes, sender: UnlockedAddress) -> tuple[str, bytes, bytes]:
         """Encrypt one attachment: returns (key_packets_b64, data_packet_bytes, session_key)."""
         if not data:
