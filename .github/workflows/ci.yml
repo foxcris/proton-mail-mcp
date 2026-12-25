@@ -74,6 +74,22 @@ jobs:
         with:
           sarif_file: trivy-image.sarif
           category: trivy-image
+      - name: Publish findings to issue
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          count=$(jq '[.Results[]?.Vulnerabilities // [] | length] | add // 0' trivy-image.json)
+          if [ "$count" -eq 0 ]; then echo "no findings"; exit 0; fi
+          body=$(jq -r '.Results[]? | .Target as $t | (.Vulnerabilities // [])[] | "- \($t): **\(.VulnerabilityID)** \(.PkgName) \(.InstalledVersion) -> \(.FixedVersion // "n/a") (\(.Severity))"' trivy-image.json)
+          run_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          full=$(printf '%s\n\nRun: %s\nCommit: %s\n' "$body" "$run_url" "${{ github.sha }}")
+          num=$(gh issue list --state open --search "trivy image scan findings in:title" --json number --jq '.[0].number // ""')
+          if [ -n "$num" ]; then
+            gh issue comment "$num" --body "$full"
+          else
+            gh issue create --title "trivy image scan findings" --body "$full"
+          fi
 
   build-and-push:
     needs: [pytest, trivy]
