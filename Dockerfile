@@ -32,7 +32,8 @@ ARG APT_BUST=1970-01-01
 RUN echo "${APT_BUST}" >/dev/null \
     && apt-get update \
     && apt-get -y upgrade \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && pip install --no-cache-dir --upgrade 'setuptools>=78.1.1'
 
 RUN useradd --system --uid 1000 --no-create-home mcp
 WORKDIR /app
