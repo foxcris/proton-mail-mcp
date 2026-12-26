@@ -1,0 +1,7 @@
+# CVE-2025-47273: setuptools 70.3.0 path traversal in PackageIndex.
+# The base image python:3.14-slim ships setuptools pinned at 70.3.0.
+# The runtime stage upgrades it (actual file system: 84.2.1, verified
+# in the findings issue). Trivy still attributes the deleted base
+# layer copy to the merged image - a stale layer false positive.
+# Remove this ignore once the base image ships a fixed setuptools.
+CVE-2025-47273
