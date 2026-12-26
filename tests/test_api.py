@@ -61,6 +61,7 @@ def client():
     return ProtonClient(login, session)
 
 
+# REQ-001
 def test_list_messages_uses_expected_endpoint(client):
     client.list_messages('0', 'hello', 2, 10)
     method, url, kwargs = client._session.calls[-1]
@@ -76,6 +77,7 @@ def test_list_messages_uses_expected_endpoint(client):
     }
 
 
+# REQ-010 / REQ-011
 def test_label_and_move_use_expected_payload(client):
     client.label_messages(['m1'], 'tag-1')
     client.move_messages(['m2'], '6')
@@ -92,6 +94,7 @@ def test_label_and_move_use_expected_payload(client):
     }
 
 
+# REQ-005 / REQ-013
 def test_filter_mapping(client):
     client.create_filter('test', sieve='require ["fileinto"];')
     client.delete_filter('filter-1')
@@ -100,6 +103,7 @@ def test_filter_mapping(client):
     assert client._session.calls[-1][1] == 'https://mail.proton.me/api/mail/v4/filters/filter-1'
 
 
+# REQ-023
 def test_api_error_does_not_leak_response_body():
     login = LoginResult(
         uid='uid', user_id='user', access_token='access', refresh_token='refresh'

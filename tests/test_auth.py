@@ -21,6 +21,7 @@ async def _app(scope, receive, send):
     await response(scope, receive, send)
 
 
+# REQ-022
 def test_bearer_auth_allows_valid_token():
     client = TestClient(BearerAuthMiddleware(_app, '1234567890abcdef'))
     response = client.get('/', headers={'Authorization': 'Bearer 1234567890abcdef'})
@@ -28,12 +29,14 @@ def test_bearer_auth_allows_valid_token():
 
 
 @pytest.mark.parametrize('header', ['', 'Bearer wrong', 'wrong', 'Bearer'])
+# REQ-022
 def test_bearer_auth_rejects_invalid_token(header):
     client = TestClient(BearerAuthMiddleware(_app, '1234567890abcdef'))
     response = client.get('/', headers={'Authorization': header} if header else {})
     assert response.status_code == 401
 
 
+# REQ-022
 def test_settings_reject_short_token():
     settings = Settings(
         proton_username='user@example.com',
@@ -45,6 +48,7 @@ def test_settings_reject_short_token():
         settings.validate()
 
 
+# REQ-020
 def test_read_only_service_rejects_write():
     settings = Settings(
         proton_username='user@example.com',
@@ -59,6 +63,7 @@ def test_read_only_service_rejects_write():
 
 
 @pytest.mark.asyncio
+# REQ-020
 async def test_read_only_registers_only_read_tools():
     settings = Settings(
         proton_username='user@example.com',

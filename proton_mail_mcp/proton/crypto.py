@@ -3,11 +3,9 @@
 from __future__ import annotations
 
 import base64
-import secrets
 from email import policy
 from email.parser import BytesParser
 
-import pgpy
 from pgpy import PGPKey, PGPMessage
 from pgpy.constants import SymmetricKeyAlgorithm
 

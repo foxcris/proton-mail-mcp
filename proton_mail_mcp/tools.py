@@ -440,31 +440,6 @@ class MailService:
         draft = self.client.create_draft(message, parent_id=message_id, action=2)
         return {'id': self._draft_id(draft), 'draft': True, 'to': to, 'subject': fwd_subject, 'forwarded_from': message_id}
 
-        cc = cc or []
-        bcc = bcc or []
-        if not list(dict.fromkeys([*to, *cc, *bcc])):
-            raise ValueError('at least one recipient is required')
-
-        mime_type = 'text/html' if body_format == 'html' else 'text/plain'
-        message = {
-            'Subject': subject,
-            'Unread': False,
-            'Sender': {'Address': sender.email, 'Name': ''},
-            'ToList': [{'Address': email, 'Name': ''} for email in to],
-            'CCList': [{'Address': email, 'Name': ''} for email in cc],
-            'BCCList': [{'Address': email, 'Name': ''} for email in bcc],
-            'ExternalID': None,
-            'DraftFlags': 262144,
-            'Body': self.crypto.encrypt_draft(body, sender),
-            'MIMEType': mime_type,
-        }
-        draft = self.client.create_draft(message)
-        metadata = draft.get('Metadata', {})
-        message_id = metadata.get('ID') or draft.get('ID') or draft.get('MessageID')
-        if not message_id:
-            raise ProtonApiException('create draft missing message ID')
-        return {'id': message_id, 'draft': True, 'to': to, 'subject': subject}
-
     def send_email(
         self,
         from_address: str,

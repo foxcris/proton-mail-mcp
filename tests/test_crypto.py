@@ -17,6 +17,7 @@ from proton_mail_mcp.proton.models import RecipientPreference, UnlockedAddress
 
 
 @pytest.fixture(scope='module')
+# REQ-025
 def test_key():
     key = PGPKey.new(PubKeyAlgorithm.RSAEncryptOrSign, 2048)
     uid = PGPUID.new('Test User', email='test@example.com')
@@ -31,6 +32,7 @@ def test_key():
     return key
 
 
+# REQ-025
 def test_draft_and_package_roundtrip(test_key):
     private_key = str(test_key)
     public_key = str(test_key.pubkey)
@@ -63,6 +65,7 @@ def test_draft_and_package_roundtrip(test_key):
         assert key_decrypt(test_key, key_packet + data_packet) == 'package body'
 
 
+# REQ-025
 def test_build_package_signature_roundtrip(test_key):
     private_key = str(test_key)
     public_key = str(test_key.pubkey)
@@ -92,6 +95,7 @@ def test_build_package_signature_roundtrip(test_key):
     assert decrypted.signatures  # signature is embedded in the encrypted data
 
 
+# REQ-025
 def test_build_package_unsigned_has_signature_field_zero(test_key):
     private_key = str(test_key)
     public_key = str(test_key.pubkey)

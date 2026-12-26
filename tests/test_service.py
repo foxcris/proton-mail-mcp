@@ -14,7 +14,6 @@ from fixtures.samples import (
     TEST_EMAIL,
     TEST_PASSPHRASE,
     full_message,
-    message_list_item,
     nested_folders,
     sample_filters,
     system_folders,
@@ -134,6 +133,7 @@ def service():
 
 # --- Read path ---
 
+# REQ-001
 def test_message_view_maps_metadata_and_tags(service):
     view = service.list_messages()[0]
     assert view['id'] == 'msg-1'
@@ -144,12 +144,14 @@ def test_message_view_maps_metadata_and_tags(service):
     assert 'body' not in view
 
 
+# REQ-001
 def test_message_view_includes_decrypted_body(service):
     view = service.get_message('msg-1')
     assert view['body'] == 'Encrypted body content'
     assert view['mime_type'] == 'text/plain'
 
 
+# REQ-001
 def test_message_view_reports_decryption_error(service):
     broken = full_message('msg-broken')
     broken['Body'] = '-----BEGIN PGP MESSAGE-----\nnot-valid\n'
@@ -159,6 +161,7 @@ def test_message_view_reports_decryption_error(service):
     assert view['body'] == ''
 
 
+# REQ-003
 def test_list_folders_builds_two_level_hierarchy(service):
     roots = service.list_folders()
     names = {item['name']: item for item in roots}
@@ -170,6 +173,7 @@ def test_list_folders_builds_two_level_hierarchy(service):
     assert 'Inbox' in names and 'Archive' in names  # system folders included
 
 
+# REQ-004
 def test_labels_cache_is_used_per_type(service):
     service.labels(1)
     service.labels(1)
@@ -177,6 +181,7 @@ def test_labels_cache_is_used_per_type(service):
     assert len(calls) == 1
 
 
+# REQ-002
 def test_search_passes_query_through(service):
     service.search_messages('needle', folder_id='0', limit=7)
     call = next(call for call in service.client.calls if call[0] == 'list_messages')
@@ -185,6 +190,7 @@ def test_search_passes_query_through(service):
 
 # --- Write path ---
 
+# REQ-020
 def test_require_write_blocks_in_read_only():
     settings = Settings(
         proton_username='user@example.com',
@@ -198,6 +204,7 @@ def test_require_write_blocks_in_read_only():
         service_ro.require_write()
 
 
+# REQ-007
 def test_send_email_builds_draft_and_package(service):
     result = service.send_email(
         from_address=TEST_EMAIL,
@@ -218,11 +225,13 @@ def test_send_email_builds_draft_and_package(service):
     assert package['Addresses'][TEST_EMAIL]['BodyKeyPacket']
 
 
+# REQ-007
 def test_send_email_rejects_wrong_from(service):
     with pytest.raises(ValueError, match='from_address'):
         service.send_email(from_address='other@example.com', to=[TEST_EMAIL], subject='x', body='y')
 
 
+# REQ-008
 def test_create_draft_returns_id_and_encrypts_body(service):
     result = service.create_draft(
         from_address=TEST_EMAIL,
@@ -240,11 +249,13 @@ def test_create_draft_returns_id_and_encrypts_body(service):
     assert 'send_draft' not in calls  # draft must not be sent
 
 
+# REQ-008
 def test_create_draft_rejects_wrong_from(service):
     with pytest.raises(ValueError, match='from_address'):
         service.create_draft(from_address='other@example.com', to=[TEST_EMAIL], subject='x', body='y')
 
 
+# REQ-008
 def test_create_draft_rejects_missing_recipients(service):
     with pytest.raises(ValueError, match='recipient'):
         service.create_draft(from_address=TEST_EMAIL, to=[], subject='x', body='y')
@@ -252,6 +263,7 @@ def test_create_draft_rejects_missing_recipients(service):
 
 # --- Phase A: delete, star, extended search, folders ---
 
+# REQ-017
 def test_star_uses_starred_system_label(service):
     starred_id = service.star_messages(['m1'], star=True)
     assert starred_id == '10'
@@ -259,12 +271,14 @@ def test_star_uses_starred_system_label(service):
     assert calls['label_messages'] == (['m1'], '10')
 
 
+# REQ-017
 def test_unstar_unlabels(service):
     service.star_messages(['m1'], star=False)
     calls = {name: args for name, args, _ in service.client.calls}
     assert 'unlabel_messages' in calls
 
 
+# REQ-002
 def test_extended_search_passes_filters(service):
     service.search_messages(
         'needle', folder_id='0', limit=7,
@@ -278,6 +292,7 @@ def test_extended_search_passes_filters(service):
     }
 
 
+# REQ-018
 def test_create_folder_uses_type3_and_default_color(service):
     result = service.create_folder('Neuer Ordner')
     call = next(call for call in service.client.calls if call[0] == 'create_label')
@@ -286,12 +301,14 @@ def test_create_folder_uses_type3_and_default_color(service):
     assert result['Name'] == 'Neuer Ordner'
 
 
+# REQ-018
 def test_create_folder_nested_under_parent(service):
     service.create_folder('Kind', parent_id='folder-parent')
     call = next(call for call in service.client.calls if call[0] == 'create_label')
     assert call[1][3] == 'folder-parent'
 
 
+# REQ-018
 def test_rename_and_delete_folder(service):
     service.rename_folder('folder-parent', 'Umbenannt')
     service.delete_folder('folder-child')
@@ -299,6 +316,7 @@ def test_rename_and_delete_folder(service):
     assert 'update_label' in calls and 'delete_label' in calls
 
 
+# REQ-018
 def test_default_color_requires_existing_labels(service):
     service.client._labels = {}
     with pytest.raises(ValueError, match='color'):
@@ -307,6 +325,7 @@ def test_default_color_requires_existing_labels(service):
 
 # --- Phase B: reply, forward, update draft, send draft ---
 
+# REQ-019
 def test_reply_builds_draft_linked_to_original(service):
     result = service.reply_message('msg-1', TEST_EMAIL, 'Here is my reply.')
     assert result['draft'] is True
@@ -320,6 +339,7 @@ def test_reply_builds_draft_linked_to_original(service):
     assert 'send_draft' not in [call[0] for call in service.client.calls]
 
 
+# REQ-019
 def test_reply_all_includes_cc(service):
     original = full_message('msg-1')
     original['CCList'] = [{'Address': 'cc@example.com', 'Name': ''}]
@@ -330,6 +350,7 @@ def test_reply_all_includes_cc(service):
     assert create[1][0]['CCList'] == [{'Address': 'cc@example.com', 'Name': ''}]
 
 
+# REQ-019
 def test_forward_builds_fwd_draft(service):
     result = service.forward_message('msg-1', TEST_EMAIL, ['other@example.com'], body='See this.')
     assert result['subject'].startswith('Fwd: ')
@@ -338,6 +359,7 @@ def test_forward_builds_fwd_draft(service):
     assert create[1][0]['ToList'] == [{'Address': 'other@example.com', 'Name': ''}]
 
 
+# REQ-008
 def test_update_draft_edits_without_sending(service):
     result = service.update_draft('draft-1', TEST_EMAIL, [TEST_EMAIL], 'Updated subject', 'Updated body')
     assert result['id'] == 'draft-1'
@@ -345,6 +367,7 @@ def test_update_draft_edits_without_sending(service):
     assert 'update_draft' in calls and 'send_draft' not in calls
 
 
+# REQ-008
 def test_send_draft_decrypts_and_sends(service):
     result = service.send_draft('msg-1')  # fixture message is a valid encrypted draft body
     assert result['sent'] is True
@@ -354,6 +377,7 @@ def test_send_draft_decrypts_and_sends(service):
     assert packages[0]['Type'] == 1
 
 
+# REQ-008
 def test_send_draft_rejects_empty_recipients(service):
     empty = full_message('msg-empty')
     empty['ToList'] = []
@@ -364,6 +388,7 @@ def test_send_draft_rejects_empty_recipients(service):
 
 # --- Phase C: attachments ---
 
+# REQ-021
 def test_attachment_encrypt_decrypt_roundtrip(service):
     content = b'PDF-like binary \x00\x01\x02 content'
     sender = service.crypto.addresses[0]
@@ -373,6 +398,7 @@ def test_attachment_encrypt_decrypt_roundtrip(service):
     assert decrypted == content
 
 
+# REQ-021
 def test_attachment_signature_is_verifiable(service):
     from pgpy import PGPKey, PGPMessage, PGPSignature
 
@@ -388,6 +414,7 @@ def test_attachment_signature_is_verifiable(service):
     pubkey.verify(message)  # raises PGPError if signature invalid
 
 
+# REQ-021
 def test_send_email_with_signing_includes_attachment_signature(service):
     import base64
 
@@ -403,6 +430,7 @@ def test_send_email_with_signing_includes_attachment_signature(service):
     assert call[2]['signature']  # detached signature was uploaded (kwargs)
 
 
+# REQ-021
 def test_send_email_uploads_attachments_and_includes_keys(service):
     import base64
 
@@ -429,6 +457,7 @@ def test_send_email_uploads_attachments_and_includes_keys(service):
     assert att_id  # server-assigned attachment id used
 
 
+# REQ-021
 def test_send_email_rejects_invalid_attachment_base64(service):
     with pytest.raises(ValueError, match='base64'):
         service.send_email(
@@ -437,6 +466,7 @@ def test_send_email_rejects_invalid_attachment_base64(service):
         )
 
 
+# REQ-008
 def test_send_draft_rejects_attachments(service):
     with_att = full_message('msg-att')
     with_att['Attachments'] = [{'ID': 'att-1', 'Name': 'f.txt', 'KeyPackets': 'abc'}]
@@ -445,6 +475,7 @@ def test_send_draft_rejects_attachments(service):
         service.send_draft('msg-att')
 
 
+# REQ-006
 def test_get_attachment_returns_base64_content(service):
     content = b'file bytes here'
     sender = service.crypto.addresses[0]
@@ -459,6 +490,7 @@ def test_get_attachment_returns_base64_content(service):
     assert __import__('base64').b64decode(result['content_base64']) == content
 
 
+# REQ-006
 def test_list_attachments_maps_metadata(service):
     service.client.messages = [{
         **full_message('msg-3'),
@@ -468,6 +500,7 @@ def test_list_attachments_maps_metadata(service):
     assert result == [{'id': 'att-1', 'name': 'doc.pdf', 'size': 42, 'mime_type': 'application/pdf'}]
 
 
+# REQ-020
 async def test_tool_create_draft_registered_and_write_gated(service):
     from fastmcp import FastMCP
 
@@ -484,11 +517,13 @@ async def test_tool_create_draft_registered_and_write_gated(service):
     assert 'create_draft' in calls and 'send_draft' not in calls
 
 
+# REQ-007
 def test_send_email_rejects_missing_recipients(service):
     with pytest.raises(ValueError, match='recipient'):
         service.send_email(from_address=TEST_EMAIL, to=[], subject='x', body='y')
 
 
+# REQ-007
 def test_send_email_rejects_bad_body_format(service):
     with pytest.raises(ValueError, match='body_format'):
         service.send_email(
@@ -496,6 +531,7 @@ def test_send_email_rejects_bad_body_format(service):
         )
 
 
+# REQ-007
 def test_send_email_requires_public_key_without_cleartext(service):
     service.client.get_public_keys = lambda email: {'Address': {'Keys': []}}
     with pytest.raises(ValueError, match='public key'):
@@ -504,6 +540,7 @@ def test_send_email_requires_public_key_without_cleartext(service):
 
 # --- Tool handlers ---
 
+# REQ-014 / REQ-015
 async def test_tool_archive_and_spam_use_system_folder_ids(service):
     from fastmcp import FastMCP
 
@@ -518,6 +555,7 @@ async def test_tool_archive_and_spam_use_system_folder_ids(service):
     assert moves[1][1] == (['m2'], '4')
 
 
+# REQ-011
 async def test_tool_tag_and_untag(service):
     from fastmcp import FastMCP
 
@@ -531,6 +569,7 @@ async def test_tool_tag_and_untag(service):
     assert 'label_messages' in calls and 'unlabel_messages' in calls
 
 
+# REQ-013
 async def test_tool_filter_crud(service):
     from fastmcp import FastMCP
 
@@ -544,6 +583,7 @@ async def test_tool_filter_crud(service):
         await mcp.call_tool('mail_create_filter', {'name': 'f2'})
 
 
+# REQ-020
 async def test_tool_write_blocked_in_read_only():
     from fastmcp import FastMCP
 
@@ -561,3 +601,45 @@ async def test_tool_write_blocked_in_read_only():
     register_tools(mcp, service_ro, read_only=True)
     with pytest.raises(Exception, match='read-only|Unknown tool'):
         await mcp.call_tool('mail_send', {'from_address': TEST_EMAIL, 'to': [TEST_EMAIL], 'subject': 'x', 'body': 'y'})
+
+
+# REQ-009
+async def test_tool_mark_read_and_unread(service):
+    from fastmcp import FastMCP
+
+    from proton_mail_mcp.tools import register_tools
+
+    mcp = FastMCP('test')
+    register_tools(mcp, service)
+    await mcp.call_tool('mail_mark_read', {'message_ids': ['m1']})
+    await mcp.call_tool('mail_mark_read', {'message_ids': ['m2'], 'read': False})
+    marks = [call for call in service.client.calls if call[0] == 'mark_messages']
+    assert marks[0][1] == (['m1'], True)
+    assert marks[1][1] == (['m2'], False)
+
+
+# REQ-016
+async def test_tool_delete_messages(service):
+    from fastmcp import FastMCP
+
+    from proton_mail_mcp.tools import register_tools
+
+    mcp = FastMCP('test')
+    register_tools(mcp, service)
+    await mcp.call_tool('mail_delete', {'message_ids': ['m1', 'm2']})
+    assert ('delete_messages', (['m1', 'm2'],), {}) in service.client.calls
+
+
+# REQ-012
+async def test_tool_tag_create_and_delete(service):
+    from fastmcp import FastMCP
+
+    from proton_mail_mcp.tools import register_tools
+
+    mcp = FastMCP('test')
+    register_tools(mcp, service)
+    await mcp.call_tool('mail_create_tag', {'name': 'projekt-x', 'color': '#ff0000'})
+    await mcp.call_tool('mail_delete_tag', {'tag_id': 'label-new'})
+    creates = [call for call in service.client.calls if call[0] == 'create_label']
+    assert creates[0][1] == ('projekt-x', '#ff0000', 1, None)
+    assert ('delete_label', ('label-new',), {}) in service.client.calls

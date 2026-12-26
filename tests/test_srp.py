@@ -26,6 +26,7 @@ EXPECTED_SERVER_PROOF = (
 )
 
 
+# REQ-024
 def test_hash_password_v3_matches_reference():
     salt = base64.b64decode(SALT)
     modulus = base64.b64decode(MODULUS)
@@ -33,6 +34,7 @@ def test_hash_password_v3_matches_reference():
     assert base64.b64encode(hashed).decode('ascii') == EXPECTED_HASHED_PASSWORD
 
 
+# REQ-024
 def test_srp_proofs_match_reference():
     client_secret = int.from_bytes(b'\x42' * 256, 'big')
     proofs = srp.generate_proofs(
@@ -48,6 +50,7 @@ def test_srp_proofs_match_reference():
     assert base64.b64encode(proofs.expected_server_proof).decode('ascii') == EXPECTED_SERVER_PROOF
 
 
+# REQ-024
 def test_expand_hash_is_deterministic_and_256_bytes():
     first = srp.expand_hash(b'abc')
     second = srp.expand_hash(b'abc')
