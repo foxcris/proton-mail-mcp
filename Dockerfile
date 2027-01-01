@@ -1,6 +1,6 @@
 # Proton Mail MCP server container
 # Multi-stage: dependency layer cached, non-root runtime.
-FROM python:3.14-slim AS build
+FROM python:3.15-slim AS build
 
 # Upgrade base packages at build time (APT_BUST busts the layer cache daily)
 ARG APT_BUST=1970-01-01
@@ -25,7 +25,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev
 
 # --- Runtime ---
-FROM python:3.14-slim
+FROM python:3.15-slim
 
 # Upgrade base packages at build time (APT_BUST busts the layer cache daily)
 ARG APT_BUST=1970-01-01
